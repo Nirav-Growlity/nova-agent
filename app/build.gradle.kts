@@ -78,6 +78,7 @@ dependencies {
 
     implementation(libs.anthropic.java)
     implementation(libs.porcupine.android)
+    implementation(libs.eagle.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

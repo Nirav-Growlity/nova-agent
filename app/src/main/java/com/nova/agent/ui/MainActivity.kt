@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import com.nova.agent.service.VoiceService
 
 class MainActivity : ComponentActivity() {
-    private val tabs = listOf("Chat", "Settings", "Debug", "Setup")
+    private val tabs = listOf("Chat", "Voice", "Settings", "Debug", "Setup")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         val g = graph
         setContent {
             NovaTheme {
-                var tab by rememberSaveable { mutableIntStateOf(if (needsSetup()) 3 else 0) }
+                var tab by rememberSaveable { mutableIntStateOf(if (needsSetup()) SETUP_TAB else 0) }
                 Scaffold(
                     bottomBar = {
                         NavigationBar {
@@ -47,8 +47,9 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().padding(padding)) {
                         when (tab) {
                             0 -> ChatScreen(g)
-                            1 -> SettingsScreen(g)
-                            2 -> DebugScreen(g)
+                            1 -> VoiceScreen(g)
+                            2 -> SettingsScreen(g)
+                            3 -> DebugScreen(g)
                             else -> SetupScreen(g)
                         }
                     }
@@ -81,5 +82,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_START_LISTENING = "com.nova.agent.action.START_LISTENING"
+        private const val SETUP_TAB = 4
     }
 }

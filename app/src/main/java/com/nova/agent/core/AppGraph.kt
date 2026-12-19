@@ -19,7 +19,12 @@ import com.nova.agent.tools.AskUserTool
 import com.nova.agent.tools.OpenAppTool
 import com.nova.agent.tools.StartNavigationTool
 import com.nova.agent.tools.ToolRegistry
-import com.nova.agent.voice.speaker.PassThroughSpeakerVerifier
+import com.nova.agent.voice.speaker.EagleEngine
+import com.nova.agent.voice.speaker.EagleSpeakerVerifier
+import com.nova.agent.voice.speaker.VoiceCheck
+import com.nova.agent.voice.speaker.VoiceEnrollment
+import com.nova.agent.voice.speaker.VoiceMic
+import com.nova.agent.voice.speaker.VoiceProfileStore
 import com.nova.agent.voice.stt.AndroidSpeechToText
 import com.nova.agent.voice.tts.TtsSpeaker
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
- * Later milestones swap implementations here: Eagle for the verifier (M2), Whisper STT (M3).
+ * Later milestones swap implementations here: Eagle verifier (M2, done), Whisper STT (M3).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -63,6 +68,10 @@ class AppGraph(context: Context) {
     val executor = ActionExecutor(tools, policy, lockState, log, conversation)
     val agent = ClaudeAgent(secrets, tools, executor, log)
 
+    val voiceprints = VoiceProfileStore(app)
+    private val eagle = EagleEngine(app, secrets, log)
+    val verifier = EagleSpeakerVerifier(eagle, voiceprints, settings, log)
+
     val pipeline = NovaPipeline(
         context = app,
         scope = scope,
@@ -71,7 +80,7 @@ class AppGraph(context: Context) {
         audioModes = audioModes,
         micRouter = micRouter,
         focus = audioFocus,
-        verifier = PassThroughSpeakerVerifier(),
+        verifier = verifier,
         stt = AndroidSpeechToText(app, log),
         tts = tts,
         agent = agent,
@@ -81,5 +90,16 @@ class AppGraph(context: Context) {
         lockState = lockState,
         conversation = conversation,
         log = log,
+    )
+
+    private val voiceMic = VoiceMic(app, micRouter, audioModes, log)
+    val voiceCheck = VoiceCheck(
+        store = voiceprints,
+        enrollment = VoiceEnrollment(app, secrets, voiceprints, voiceMic, micRouter, audioFocus, log),
+        voiceMic = voiceMic,
+        verifier = verifier,
+        pipeline = pipeline,
+        audioModes = audioModes,
+        focus = audioFocus,
     )
 }
