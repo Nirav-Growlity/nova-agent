@@ -47,6 +47,8 @@ class AudioCapture(
         private set
 
     val isRunning: Boolean get() = run?.get() == true
+    /** AudioDeviceInfo.TYPE_* of the mic actually in use, or null before routing settles. */
+    val routedDeviceType: Int? get() = record?.routedDevice?.type
     val routedDeviceName: String
         get() = record?.routedDevice?.let { "${MicRouter.typeName(it.type)} (${it.productName})" } ?: "unknown"
     val effectsDescription: String
@@ -74,11 +76,17 @@ class AudioCapture(
             rec.release()
             throw IllegalStateException("AudioRecord failed to initialise")
         }
-        config.preferredDevice?.let { rec.setPreferredDevice(it) }
-        if (config.useEffects) attachEffects(rec.audioSessionId)
-        watchSilencing(rec)
-        rec.startRecording()
+        // Owned from here on, so stop() releases the record, effects and callback if a step fails.
         record = rec
+        try {
+            config.preferredDevice?.let { rec.setPreferredDevice(it) }
+            if (config.useEffects) attachEffects(rec.audioSessionId)
+            watchSilencing(rec)
+            rec.startRecording()
+        } catch (e: Exception) {
+            stop()
+            throw e
+        }
         val alive = AtomicBoolean(true)
         run = alive
         thread = Thread({

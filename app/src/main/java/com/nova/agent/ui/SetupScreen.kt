@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,13 @@ fun SetupScreen(graph: AppGraph) {
         Text("4. Keys", style = MaterialTheme.typography.titleMedium)
         Text("Paste your Claude API key and Picovoice AccessKey on the Settings tab, then tap Start listening.",
             style = MaterialTheme.typography.bodySmall)
+
+        HorizontalDivider()
+        Text("5. Your voice", style = MaterialTheme.typography.titleMedium)
+        val enrolled by graph.voiceCheck.enrolled.collectAsState()
+        Status("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty())
+        Text("On the Voice tab, record your voice on the phone mic and on your earphones, in your normal voice and in a whisper. " +
+            "After that Nova ignores other voices.", style = MaterialTheme.typography.bodySmall)
     }
 }
 

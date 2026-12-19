@@ -65,7 +65,7 @@ jobs:
           apk="nova-${TAG}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           sha256sum "$apk" > "$apk.sha256"
-          notes="Nova ${TAG}: Milestone 1 (voice + text agent; navigation and open-app tools).
+          notes="Nova ${TAG}. See the README roadmap for what each milestone adds.
 
           Debug-signed APK built by CI. It uses the built-in \"Jarvis\" wake word because custom
           .ppn files aren't committed. Paste your Claude API key and Picovoice AccessKey in

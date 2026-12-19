@@ -27,6 +27,21 @@ class AudioFocusController(context: Context) {
         return granted
     }
 
+    /**
+     * Voice enrollment: pause other audio entirely. AEC only cancels Nova's own playback, so
+     * music from another app would end up inside the voiceprint.
+     */
+    fun exclusive(): Boolean {
+        release()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener { }
+            .build()
+        val granted = audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) request = req
+        return granted
+    }
+
     fun release() {
         request?.let { audioManager.abandonAudioFocusRequest(it) }
         request = null

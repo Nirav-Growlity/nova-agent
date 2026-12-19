@@ -34,6 +34,10 @@ data class NovaSettings(
     val savedPlaces: String = "",
     /** Wake word on/off as the user last left it (notification Stop / Settings Start). */
     val listeningEnabled: Boolean = true,
+    /** M2: check voice against enrolled voiceprints (only has an effect once one is enrolled). */
+    val voiceCheckEnabled: Boolean = true,
+    /** Eagle mean score below this = someone else, dropped silently. Tune with "Test my voice". */
+    val speakerRejectThreshold: Float = 0.3f,
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -59,6 +63,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             prefs[PHONE_VOLUME] = next.phoneTtsVolume
             prefs[PLACES] = next.savedPlaces
             prefs[LISTENING] = next.listeningEnabled
+            prefs[VOICE_CHECK] = next.voiceCheckEnabled
+            prefs[REJECT_BELOW] = next.speakerRejectThreshold
         }
     }
 
@@ -73,6 +79,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         phoneTtsVolume = p[PHONE_VOLUME] ?: 0.6f,
         savedPlaces = p[PLACES] ?: "",
         listeningEnabled = p[LISTENING] ?: true,
+        voiceCheckEnabled = p[VOICE_CHECK] ?: true,
+        speakerRejectThreshold = p[REJECT_BELOW] ?: 0.3f,
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -89,5 +97,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val PHONE_VOLUME = floatPreferencesKey("phone_tts_volume")
         val PLACES = stringPreferencesKey("saved_places")
         val LISTENING = booleanPreferencesKey("listening_enabled")
+        val VOICE_CHECK = booleanPreferencesKey("voice_check_enabled")
+        val REJECT_BELOW = floatPreferencesKey("speaker_reject_threshold")
     }
 }

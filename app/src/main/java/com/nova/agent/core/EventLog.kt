@@ -17,6 +17,15 @@ sealed class NovaEvent {
     data class Stage(val stage: String, val millis: Long) : NovaEvent()
     data class Claude(val stopReason: String, val inputTokens: Long, val outputTokens: Long, val cacheRead: Long, val cacheWrite: Long) : NovaEvent()
     data class Launch(val target: String, val path: String, val detail: String) : NovaEvent()
+    /** One voice check. Scores only; never audio or voiceprint data. */
+    data class Speaker(
+        val segment: String,
+        val mic: String,
+        val score: Float?,
+        val confidence: Float,
+        val decision: String,
+        val detail: String,
+    ) : NovaEvent()
     data class Info(val message: String) : NovaEvent()
     data class Error(val message: String) : NovaEvent()
 }

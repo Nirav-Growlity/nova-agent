@@ -46,6 +46,10 @@ class MicRouter(context: Context, private val log: EventLog) {
         return mic
     }
 
+    /** The phone's own mic, to pin phone-mic recordings even while a wired headset is plugged in. */
+    fun builtInMic(): AudioDeviceInfo? =
+        audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+
     fun releaseHeadsetLink() {
         if (linkedDevice != null) {
             quietly { audioManager.clearCommunicationDevice() }
