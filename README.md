@@ -32,7 +32,7 @@ $env:TEMP="D:\android\tmp"; $env:TMP="D:\android\tmp"
 D:\android\sdk\platform-tools\adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-**Prebuilt APK:** the `Release` workflow (`.github/workflows/release.yml`) runs the unit tests, builds the APK and attaches it to a GitHub Release. It runs when you push a `v*` tag, or manually from the Actions tab. That APK is debug-signed and has no custom `.ppn`, since `.ppn` files are tied to your Picovoice account and kept out of git. Its wake word is therefore "Jarvis" until you build with your own "Hey Nova" file.
+**Prebuilt APK:** the `Release` workflow (`.github/workflows/release.yml`) runs the unit tests and builds the APK on every pull request and push to `main`. When you push a `v*` tag, or start it manually from the Actions tab, it also attaches the APK to a GitHub Release. That APK is debug-signed and has no custom `.ppn`, since `.ppn` files are tied to your Picovoice account and kept out of git. Its wake word is therefore "Jarvis" until you build with your own "Hey Nova" file.
 
 ### 2. Picovoice: AccessKey and "Hey Nova"
 
