@@ -4,23 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nova.agent.core.AppGraph
@@ -52,77 +39,83 @@ fun SettingsScreen(graph: AppGraph) {
     var testResult by remember { mutableStateOf("") }
     fun update(f: (NovaSettings) -> NovaSettings) = scope.launch { graph.settings.update(f) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Section("Keys")
-        SecretField(graph, Secret.CLAUDE_API_KEY, "Claude API key")
-        SecretField(graph, Secret.PICOVOICE_ACCESS_KEY, "Picovoice AccessKey")
-        Text("Keys are encrypted with a key held in the Android Keystore and never leave this phone except to call their own service.",
-            style = MaterialTheme.typography.bodySmall)
-
-        HorizontalDivider()
-        Section("Audio mode")
-        Choice(ModeOverride.entries, s.modeOverride, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { v -> update { it.copy(modeOverride = v) } }
-        Text("Wake-word mic in Earphone mode (Bluetooth):", style = MaterialTheme.typography.bodyMedium)
-        Choice(EarphoneWakeMic.entries, s.earphoneWakeMic, {
-            if (it == EarphoneWakeMic.HEADSET) "Headset (music drops to call quality)" else "Phone mic (music unaffected)"
-        }) { v -> update { it.copy(earphoneWakeMic = v) } }
-        Text("Recognizer audio:", style = MaterialTheme.typography.bodyMedium)
-        Choice(RecognizerAudio.entries, s.recognizerAudio, {
-            if (it == RecognizerAudio.DIRECT) "Direct (hand mic to recognizer)" else "Shared (experimental, no clipped words)"
-        }) { v -> update { it.copy(recognizerAudio = v) } }
-
-        Labeled("Wake sensitivity, Earphone mode: ${"%.2f".format(s.earphoneSensitivity)}") {
-            Slider(s.earphoneSensitivity, { v -> update { it.copy(earphoneSensitivity = v) } }, valueRange = 0.1f..0.95f)
+    ScreenColumn(title = "Settings") {
+        Panel(Modifier.enter(1)) {
+            PanelTitle("Keys", NovaIcons.Key)
+            SecretField(graph, Secret.CLAUDE_API_KEY, "Claude API key")
+            SecretField(graph, Secret.PICOVOICE_ACCESS_KEY, "Picovoice AccessKey")
+            Hint("Keys are encrypted with a key held in the Android Keystore and never leave this phone except to call their own service.", Nova.textFaint)
         }
-        Labeled("Wake sensitivity, Phone mode: ${"%.2f".format(s.phoneSensitivity)}") {
-            Slider(s.phoneSensitivity, { v -> update { it.copy(phoneSensitivity = v) } }, valueRange = 0.1f..0.95f)
-        }
-        Labeled("Speaker volume in Phone mode: ${(s.phoneTtsVolume * 100).toInt()}%") {
-            Slider(s.phoneTtsVolume, { v -> update { it.copy(phoneTtsVolume = v) } }, valueRange = 0.2f..1f)
-        }
-        Toggle("Speak replies to typed commands in Earphone mode", s.speakTextRepliesInEarphone) { v -> update { it.copy(speakTextRepliesInEarphone = v) } }
-        Toggle("Speak replies to typed commands in Phone mode", s.speakTextRepliesInPhone) { v -> update { it.copy(speakTextRepliesInPhone = v) } }
 
-        HorizontalDivider()
-        Section("Saved places")
-        var places by remember(s.savedPlaces) { mutableStateOf(s.savedPlaces) }
-        OutlinedTextField(places, { places = it }, Modifier.fillMaxWidth(), minLines = 3,
-            placeholder = { Text("Home = 12 MG Road, Bengaluru\nOffice = Embassy Tech Village, Bellandur") })
-        OutlinedButton(onClick = { update { it.copy(savedPlaces = places) } }) { Text("Save places") }
+        Panel(Modifier.enter(2)) {
+            PanelTitle("Audio", NovaIcons.Headphones)
+            Eyebrow("Mode")
+            Segmented(ModeOverride.entries, s.modeOverride, { it.name.lowercase().replaceFirstChar(Char::uppercase) }, { v -> update { it.copy(modeOverride = v) } })
+            Eyebrow("Wake-word mic with Bluetooth earphones")
+            Segmented(EarphoneWakeMic.entries, s.earphoneWakeMic, {
+                if (it == EarphoneWakeMic.HEADSET) "Headset mic" else "Phone mic"
+            }, { v -> update { it.copy(earphoneWakeMic = v) } })
+            Hint(if (s.earphoneWakeMic == EarphoneWakeMic.HEADSET) "Music drops to call quality while Nova listens" else "Music is unaffected, Nova listens on the phone")
+            Eyebrow("Recognizer audio")
+            Segmented(RecognizerAudio.entries, s.recognizerAudio, {
+                if (it == RecognizerAudio.DIRECT) "Direct" else "Shared"
+            }, { v -> update { it.copy(recognizerAudio = v) } })
+            Hint(if (s.recognizerAudio == RecognizerAudio.DIRECT) "Hands the mic to Android's recognizer" else "Experimental. No clipped first words, and voice check covers commands too")
+        }
 
-        HorizontalDivider()
-        Section("Learned names")
-        val learned by graph.corrections.all.collectAsState()
-        Text(
-            "Names Nova got wrong and you corrected (\"no, I said Shruti\"). Stored encrypted on this phone only.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (learned.isEmpty()) Text("None yet.", style = MaterialTheme.typography.bodyMedium)
-        learned.asReversed().forEach { c ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "\"${c.heard}\" → ${c.meant} (${c.kind.name.lowercase()})",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(onClick = { scope.launch { graph.corrections.remove(c) } }) { Text("Forget") }
+        Panel(Modifier.enter(3)) {
+            PanelTitle("Listening and speech", NovaIcons.Voice)
+            SliderRow("Wake sensitivity, earphones", "%.2f".format(s.earphoneSensitivity), s.earphoneSensitivity,
+                { v -> update { it.copy(earphoneSensitivity = v) } }, 0.1f..0.95f)
+            SliderRow("Wake sensitivity, phone", "%.2f".format(s.phoneSensitivity), s.phoneSensitivity,
+                { v -> update { it.copy(phoneSensitivity = v) } }, 0.1f..0.95f)
+            SliderRow("Speaker volume, phone", "${(s.phoneTtsVolume * 100).toInt()}%", s.phoneTtsVolume,
+                { v -> update { it.copy(phoneTtsVolume = v) } }, 0.2f..1f)
+            Hairline()
+            ToggleRow("Speak replies to typed commands", s.speakTextRepliesInEarphone, { v -> update { it.copy(speakTextRepliesInEarphone = v) } }, subtitle = "In earphone mode")
+            ToggleRow("Speak replies to typed commands", s.speakTextRepliesInPhone, { v -> update { it.copy(speakTextRepliesInPhone = v) } }, subtitle = "In phone mode")
+        }
+
+        Panel(Modifier.enter(4)) {
+            PanelTitle("Saved places", NovaIcons.Pin)
+            var places by remember(s.savedPlaces) { mutableStateOf(s.savedPlaces) }
+            NovaField(places, { places = it }, "Home = 12 MG Road, Bengaluru\nOffice = Embassy Tech Village, Bellandur",
+                singleLine = false, minLines = 3, imeAction = ImeAction.Default)
+            NovaButton("Save places", { update { it.copy(savedPlaces = places) } }, tone = Tone.Tonal, enabled = places != s.savedPlaces)
+        }
+
+        Panel(Modifier.enter(5)) {
+            val learned by graph.corrections.all.collectAsState()
+            PanelTitle("Learned names", NovaIcons.Brain)
+            Hint("Names Nova got wrong and you corrected (\"no, I said Shruti\"). Stored encrypted on this phone only.")
+            if (learned.isEmpty()) Text("None yet. Correct Nova out loud and it remembers.", style = MaterialTheme.typography.bodyMedium, color = Nova.textFaint)
+            learned.asReversed().forEach { c ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("\"${c.heard}\"  →  ${c.meant}", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
+                        Text(c.kind.name.lowercase(), style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+                    }
+                    NovaButton("Forget", { scope.launch { graph.corrections.remove(c) } }, tone = Tone.Ghost)
+                }
             }
         }
 
-        HorizontalDivider()
-        Section("Tests")
-        Text("Wake word: ${PorcupineWakeWord.describeKeyword(context)}", style = MaterialTheme.typography.bodySmall)
-        Text("Status: $wake", style = MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { testResult = "Calling Claude…"; scope.launch { testResult = graph.agent.ping() } }) { Text("Test Claude") }
-            Button(onClick = { scope.launch { graph.tts.speak("Hi, I'm Nova. This is how I sound.") } }) { Text("Test voice") }
-            Button(onClick = { graph.pipeline.pushToTalk() }) { Text("Test mic") }
-            OutlinedButton(onClick = { VoiceService.setListening(context, true) }) { Text("Start listening") }
-            OutlinedButton(onClick = { VoiceService.setListening(context, false) }) { Text("Stop listening") }
-            OutlinedButton(onClick = { graph.agent.resetConversation(); graph.conversation.clear(); testResult = "Conversation cleared" }) { Text("Reset chat") }
+        Panel(Modifier.enter(6)) {
+            PanelTitle("Tests", NovaIcons.Flask)
+            Text("Wake word: ${PorcupineWakeWord.describeKeyword(context)}", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
+            Text("Status: $wake", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaButton("Test Claude", { testResult = "Calling Claude…"; scope.launch { testResult = graph.agent.ping() } }, tone = Tone.Tonal, icon = NovaIcons.Spark)
+                NovaButton("Test voice", { scope.launch { graph.tts.speak("Hi, I'm Nova. This is how I sound.") } }, tone = Tone.Tonal, icon = NovaIcons.Voice)
+                NovaButton("Test mic", { graph.pipeline.pushToTalk() }, tone = Tone.Tonal, icon = NovaIcons.Mic)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaButton("Start listening", { VoiceService.setListening(context, true) }, tone = Tone.Primary, icon = NovaIcons.Play)
+                NovaButton("Stop listening", { VoiceService.setListening(context, false) }, tone = Tone.Ghost, icon = NovaIcons.Stop)
+                NovaButton("Reset chat", { graph.agent.resetConversation(); graph.conversation.clear(); testResult = "Conversation cleared" }, tone = Tone.Danger, icon = NovaIcons.Trash)
+            }
+            if (testResult.isNotBlank()) StatusPill(testResult, Nova.textFaint)
         }
-        if (testResult.isNotBlank()) Text(testResult, style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -131,38 +124,17 @@ private fun SecretField(graph: AppGraph, secret: Secret, label: String) {
     val scope = rememberCoroutineScope()
     val isSet by graph.secrets.isSet(secret).collectAsState(initial = false)
     var value by remember { mutableStateOf("") }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = value, onValueChange = { value = it }, modifier = Modifier.weight(1f), singleLine = true,
-            label = { Text(if (isSet) "$label (saved ✓)" else label) },
-            placeholder = { Text(if (isSet) "Paste to replace" else "Paste key") },
-            visualTransformation = PasswordVisualTransformation(),
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NovaField(
+            value, { value = it },
+            placeholder = if (isSet) "Saved · paste to replace" else "Paste key",
+            label = if (isSet) "$label · saved" else label,
+            modifier = Modifier.weight(1f),
+            visual = PasswordVisualTransformation(),
         )
-        Button(enabled = value.isNotBlank(), onClick = {
+        NovaButton("Save", {
             val v = value; value = ""
             scope.launch { graph.secrets.put(secret, v) }
-        }) { Text("Save") }
-    }
-}
-
-@Composable private fun Section(title: String) = Text(title, style = MaterialTheme.typography.titleMedium)
-
-@Composable
-private fun Labeled(label: String, content: @Composable () -> Unit) {
-    Column { Text(label, style = MaterialTheme.typography.bodyMedium); content() }
-}
-
-@Composable
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked, onChange)
-    }
-}
-
-@Composable
-private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { FilterChip(selected = it == selected, onClick = { onSelect(it) }, label = { Text(label(it)) }) }
+        }, Modifier.height(56.dp), tone = Tone.Tonal, enabled = value.isNotBlank())
     }
 }

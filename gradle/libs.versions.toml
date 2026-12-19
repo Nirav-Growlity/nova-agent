@@ -13,6 +13,7 @@ porcupine = "4.0.2"
 eagle = "3.0.2"
 sherpaOnnx = "v2.0.4"
 junit = "4.13.2"
+lucide = "2.2.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,7 @@ anthropic-java = { group = "com.anthropic", name = "anthropic-java", version.ref
 porcupine-android = { group = "ai.picovoice", name = "porcupine-android", version.ref = "porcupine" }
 eagle-android = { group = "ai.picovoice", name = "eagle-android", version.ref = "eagle" }
 sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
+lucide-icons = { group = "com.composables", name = "icons-lucide-android", version.ref = "lucide" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
