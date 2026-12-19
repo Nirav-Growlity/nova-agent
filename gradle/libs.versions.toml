@@ -11,6 +11,7 @@ coroutines = "1.11.0"
 anthropic = "3.25.0"
 porcupine = "4.0.2"
 eagle = "3.0.2"
+sherpaOnnx = "v2.0.4"
 junit = "4.13.2"
 
 [libraries]
@@ -33,6 +34,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 anthropic-java = { group = "com.anthropic", name = "anthropic-java", version.ref = "anthropic" }
 porcupine-android = { group = "ai.picovoice", name = "porcupine-android", version.ref = "porcupine" }
 eagle-android = { group = "ai.picovoice", name = "eagle-android", version.ref = "eagle" }
+sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

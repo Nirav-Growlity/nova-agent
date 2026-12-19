@@ -27,6 +27,8 @@ import com.nova.agent.voice.speaker.VoiceMic
 import com.nova.agent.voice.speaker.VoiceProfileStore
 import com.nova.agent.voice.stt.AndroidSpeechToText
 import com.nova.agent.voice.tts.TtsSpeaker
+import com.nova.agent.voice.whisper.WhisperModelStore
+import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,7 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
- * Later milestones swap implementations here: Eagle verifier (M2, done), Whisper STT (M3).
+ * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -72,6 +74,9 @@ class AppGraph(context: Context) {
     private val eagle = EagleEngine(app, secrets, log)
     val verifier = EagleSpeakerVerifier(eagle, voiceprints, settings, log)
 
+    val whisperModels = WhisperModelStore(app, scope, log)
+    val whisperStt = WhisperSpeechToText(whisperModels, log)
+
     val pipeline = NovaPipeline(
         context = app,
         scope = scope,
@@ -82,6 +87,7 @@ class AppGraph(context: Context) {
         focus = audioFocus,
         verifier = verifier,
         stt = AndroidSpeechToText(app, log),
+        whisperStt = whisperStt,
         tts = tts,
         agent = agent,
         apps = installedApps,

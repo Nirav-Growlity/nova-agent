@@ -15,6 +15,8 @@ data class SpeakerCheck(
     val score: Float? = null,
     /** The best match was a whispered voiceprint. ActionPolicy treats that as a whisper (stricter). */
     val whisperProfile: Boolean = false,
+    /** Nobody checked: voice check is off or has no voiceprints, so "owner" is only a default. */
+    val assumed: Boolean = false,
 ) {
     val scored: Boolean get() = score != null
 
@@ -37,9 +39,22 @@ data class SpeakerCheck(
         )
     }
 
+    /**
+     * Voiceprints are mostly enrolled in a normal voice, so Eagle often rejects the owner's own
+     * whisper. Dropping it silently would make whisper mode useless; instead a rejected whisper
+     * is let through with confidence 0, which ActionPolicy limits to SAFE actions. It keeps its
+     * score, so as a later check it still pulls the conversation's trust down to 0 (an unscored
+     * check would be ignored and let a stranger's whisper inherit the owner's trust).
+     */
+    fun forWhisper(): SpeakerCheck =
+        if (accepted) this else copy(accepted = true, confidence = 0f, engine = "$engine; whisper not matched")
+
     companion object {
-        /** Voice check not set up, or a trusted trigger (typed text, unlocked push-to-talk). */
+        /** A trusted trigger: typed text, or push-to-talk on an unlocked phone. */
         fun owner(engine: String) = SpeakerCheck(confidence = 1f, accepted = true, engine = engine)
+
+        /** Voice check not set up: everyone is treated as the owner, but nothing proved it. */
+        fun assumedOwner(engine: String) = SpeakerCheck(confidence = 1f, accepted = true, engine = engine, assumed = true)
 
         /** Voice check is on but this audio couldn't be checked: allowed, SAFE actions only. */
         fun unverified(engine: String) = SpeakerCheck(confidence = 0f, accepted = true, engine = engine)
@@ -66,5 +81,5 @@ interface SpeakerVerifier {
 class PassThroughSpeakerVerifier : SpeakerVerifier {
     override val isActive = false
     override suspend fun verify(audio: ShortArray, sampleRate: Int, mic: MicKind, segment: SpeechSegment) =
-        SpeakerCheck.owner("pass-through")
+        SpeakerCheck.assumedOwner("pass-through")
 }

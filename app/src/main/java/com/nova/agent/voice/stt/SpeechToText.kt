@@ -14,6 +14,8 @@ data class SttRequest(
     /** SHARED mode: PCM16 mono audio from Nova's own mic instead of the recognizer opening it. */
     val audioSource: ParcelFileDescriptor? = null,
     val audioSampleRate: Int = 16_000,
+    /** Record-first (whisper mode): the finished utterance, raw PCM16. Engines that need it say so. */
+    val clip: ShortArray? = null,
 )
 
 sealed class SttResult {
@@ -22,7 +24,7 @@ sealed class SttResult {
     data class Failed(val message: String) : SttResult()
 }
 
-/** Speech-to-text seam. M1: Android SpeechRecognizer. M3 adds an on-device Whisper engine. */
+/** Speech-to-text seam: Android SpeechRecognizer (M1) and on-device Whisper for whispers (M3). */
 interface SpeechToText {
     val name: String
     suspend fun listen(request: SttRequest, onPartial: (String) -> Unit = {}): SttResult

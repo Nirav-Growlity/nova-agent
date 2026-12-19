@@ -43,16 +43,26 @@ import com.nova.agent.voice.tts.TtsSpeaker
 import com.nova.agent.voice.wake.AudioRingBuffer
 import com.nova.agent.voice.wake.PorcupineWakeWord
 import com.nova.agent.voice.wake.WakeWordEngine
+import com.nova.agent.voice.whisper.AudioFeatures
+import com.nova.agent.voice.whisper.ClipRecorder
+import com.nova.agent.voice.whisper.Endpointer
+import com.nova.agent.voice.whisper.WhisperDetector
+import com.nova.agent.voice.whisper.WhisperVerdict
+import com.nova.agent.voice.whisper.WhisperSession
+import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -75,6 +85,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Voice check (M2): the wake phrase is scored before anything audible happens, so another voice
  * is dropped without a beep. In SHARED mode the command, follow-ups and spoken answers are scored
  * too, and every score feeds one [SpeakerTrust] that ActionPolicy reads.
+ *
+ * Whisper mode (M3): the wake phrase (and in SHARED mode the command) is checked for whispering.
+ * A whispered request is recorded by Nova itself until the user stops (record-first), transcribed
+ * by on-device Whisper, answered quietly, and limited to SAFE actions unless the voice is
+ * confirmed. For a few minutes afterwards ([WhisperSession]) Porcupine listens more sensitively.
  */
 class NovaPipeline(
     private val context: Context,
@@ -86,6 +101,7 @@ class NovaPipeline(
     private val focus: AudioFocusController,
     private val verifier: SpeakerVerifier,
     private val stt: SpeechToText,
+    private val whisperStt: WhisperSpeechToText,
     private val tts: TtsSpeaker,
     private val agent: ClaudeAgent,
     private val apps: InstalledApps,
@@ -113,8 +129,10 @@ class NovaPipeline(
     private var currentJob: Job? = null
     private val capture = AudioCapture(context.getSystemService(AudioManager::class.java), log)
     private val preRoll = AudioRingBuffer(16_000 * 3)
-    /** SHARED mode: the frames sent to the recognizer, kept for the voice check. */
-    private var utterance: UtteranceBuffer? = null
+    /** SHARED mode: the frames sent to the recognizer, kept for the voice and whisper checks. */
+    @Volatile private var utterance: UtteranceBuffer? = null
+    /** Record-first mode: collects the utterance until the user stops. */
+    @Volatile private var recorder: ClipRecorder? = null
     /** Fallback for [currentMic] before AudioRecord reports its route. */
     private var captureMic = MicKind.PHONE
     private val earcon = Earcon()
@@ -122,9 +140,17 @@ class NovaPipeline(
     private var wakeWanted = false
     private var engine: WakeWordEngine? = null
     private var engineSensitivity = -1f
-    private var sharedPipe: SharedAudioPipe? = null
+    @Volatile private var sharedPipe: SharedAudioPipe? = null
 
-    private enum class FrameSink { WAKE, SHARED_STT, NONE }
+    private val whisperDetector = WhisperDetector()
+    private val whisperSession = WhisperSession()
+    private var whisperExpiry: Job? = null
+    /** This interaction was whispered: quiet replies, record-first follow-ups, stricter policy. */
+    @Volatile private var conversationWhispered = false
+    /** Room level from the wake word's pre-roll, used once to seed the next recording's endpointer. */
+    private var backgroundDb: Double? = null
+
+    private enum class FrameSink { WAKE, SHARED_STT, RECORD, NONE }
     @Volatile private var frameSink = FrameSink.NONE
 
     init {
@@ -138,6 +164,11 @@ class NovaPipeline(
                         try { stopCapture(); resumeIdle() } finally { interaction.unlock() }
                     }
                 }
+            }
+        }
+        scope.launch {
+            settings.settings.map { it.whisperDetection }.distinctUntilChanged().drop(1).collect { on ->
+                if (!on) endWhisperState()
             }
         }
     }
@@ -228,8 +259,10 @@ class NovaPipeline(
         }
     }
 
-    private fun sensitivity(mode: AudioMode) =
-        if (mode == AudioMode.EARPHONE) settings.current.earphoneSensitivity else settings.current.phoneSensitivity
+    private fun sensitivity(mode: AudioMode): Float {
+        val base = if (mode == AudioMode.EARPHONE) settings.current.earphoneSensitivity else settings.current.phoneSensitivity
+        return whisperSession.sensitivity(base, System.currentTimeMillis())
+    }
 
     /** Mic thread. */
     private fun onFrame(frame: ShortArray) {
@@ -245,6 +278,7 @@ class NovaPipeline(
                 sharedPipe?.offer(frame)
                 utterance?.append(frame)
             }
+            FrameSink.RECORD -> recorder?.offer(frame)
             FrameSink.NONE -> Unit
         }
     }
@@ -270,14 +304,25 @@ class NovaPipeline(
         val wakeAudio = preRoll.snapshot()
         val wakeMic = currentMic()
         log.info("Wake word detected")
-        runExclusive(locked = true) {
+        // The phrase is the last second or so of the pre-roll; the rest gives the background level.
+        val verdict = classify(wakeAudio.copyOfRange(maxOf(0, wakeAudio.size - WAKE_CLASSIFY_SAMPLES), wakeAudio.size), "wake word")
+        val wakeWhispered = verdict?.isWhisper == true
+        val recordFirst = listenRoute(InputChannel.VOICE_WAKE_WORD, wakeWhispered) == ListenRoute.RECORD_FIRST
+        // The endpointer starts from the room level just measured, so speech in its first frame counts.
+        backgroundDb = verdict?.floorDb
+        if (recordFirst) scope.launch { whisperStt.warmUp() } // load while the user is still talking
+        runExclusive(locked = true, keepMic = recordFirst) {
             _state.value = PipelineState.VERIFYING
-            val check = verifier.verify(wakeAudio, 16_000, wakeMic, SpeechSegment.WAKE_WORD)
+            val raw = verifier.verify(wakeAudio, 16_000, wakeMic, SpeechSegment.WAKE_WORD)
+            val whispered = wakeWhispered || raw.whisperProfile
+            // A rejected whispered wake phrase starts unscored (SAFE only) rather than at a score of
+            // 0, so a longer whispered command that Eagle does recognise can still establish trust.
+            val check = if (whispered && !raw.accepted) SpeakerCheck.unverified("wake word; whisper not matched") else raw
             if (!check.accepted) {
                 log.info("Wake word from another voice: dropped silently")
                 return@runExclusive
             }
-            voiceRequest(InputChannel.VOICE_WAKE_WORD, check)
+            voiceRequest(InputChannel.VOICE_WAKE_WORD, check, whispered)
         }
     }
 
@@ -286,12 +331,26 @@ class NovaPipeline(
         if (_state.value.isBusy) { tts.stop(); return }
         // A button press proves the phone is in hand only if it's unlocked.
         val base = when {
-            !verifier.isActive -> SpeakerCheck.owner("push-to-talk")
-            lockState.isDeviceLocked -> SpeakerCheck.unverified("push-to-talk while locked")
-            else -> SpeakerCheck.owner("push-to-talk, phone unlocked")
+            !lockState.isDeviceLocked -> SpeakerCheck.owner("push-to-talk, phone unlocked")
+            verifier.isActive -> SpeakerCheck.unverified("push-to-talk while locked")
+            else -> SpeakerCheck.assumedOwner("push-to-talk")
         }
         scope.launch {
-            runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_PUSH_TO_TALK, base) }
+            runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_PUSH_TO_TALK, base, whispered = false) }
+        }
+    }
+
+    /**
+     * Earbud / headset button long-press (VoiceTriggerActivity). Any app can send that intent, and
+     * an unlocked phone doesn't prove a finger is on the earbud, so this is trusted like the wake
+     * word, never like push-to-talk: the recorded command is scored by Eagle, and until it is the
+     * request is unverified (or assumed, when voice check isn't set up).
+     */
+    fun mediaButton() {
+        if (_state.value.isBusy) { tts.stop(); return }
+        val base = if (verifier.isActive) SpeakerCheck.unverified("media button") else SpeakerCheck.assumedOwner("media button")
+        scope.launch {
+            runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_MEDIA_BUTTON, base, whispered = false) }
         }
     }
 
@@ -342,12 +401,14 @@ class NovaPipeline(
         currentJob?.cancel()
     }
 
-    private suspend fun runExclusive(locked: Boolean, block: suspend () -> Unit) {
+    /** [keepMic]: the next listen records first, so the wake word's capture stays open for it. */
+    private suspend fun runExclusive(locked: Boolean, keepMic: Boolean = false, block: suspend () -> Unit) {
         if (!locked) interaction.lock()
+        conversationWhispered = false
         try {
-            // SHARED recognizer audio after a wake word: keep the mic open so listen() can pipe
-            // it straight into the recognizer. Everything else releases the mic now.
-            val keepMicOpen = locked && capture.isRunning && settings.current.recognizerAudio == RecognizerAudio.SHARED
+            // SHARED recognizer audio or record-first after a wake word: keep the mic open so the
+            // first word isn't lost to a mic restart. Everything else releases the mic now.
+            val keepMicOpen = locked && capture.isRunning && (keepMic || settings.current.recognizerAudio == RecognizerAudio.SHARED)
             if (keepMicOpen) frameSink = FrameSink.NONE else stopCapture()
             coroutineScope {
                 val job = launch { block() }
@@ -362,32 +423,176 @@ class NovaPipeline(
             stopCapture()
             sharedPipe?.close(); sharedPipe = null
             focus.release()
+            backgroundDb = null
+            // A media-button request that wasn't whispered loaded Whisper without starting whisper
+            // state, so nothing else would free it.
+            if (!whisperSession.isActive(System.currentTimeMillis())) scope.launch { whisperStt.release() }
             try { resumeIdle() } finally { interaction.unlock() }
         }
     }
 
     // ---------------------------------------------------------------- voice
 
-    private suspend fun voiceRequest(channel: InputChannel, base: SpeakerCheck) {
-        earcon.listening(micRouter.isHeadsetLinked)
+    /** [whispered]: the trigger itself (the wake phrase) was whispered. */
+    private suspend fun voiceRequest(channel: InputChannel, base: SpeakerCheck, whispered: Boolean) {
+        val trust = SpeakerTrust(base)
+        if (whispered) enterWhisper(trust)
+        val quiet = quietEarcons(channel)
+        earcon.listening(micRouter.isHeadsetLinked, quiet)
         val heard = listen(channel, NO_SPEECH_MS, PipelineState.TRANSCRIBING)
         if (heard == null) {
-            earcon.giveUp(micRouter.isHeadsetLinked)
+            earcon.giveUp(micRouter.isHeadsetLinked, quiet)
             return
         }
-        val trust = SpeakerTrust(base)
-        if (!trust.refine(heard.speaker)) {
+        if (!absorb(heard, trust)) {
             log.info("Command from another voice: dropped silently")
             return
         }
         runConversation(UserInput.Speech(heard.hypotheses), channel, trust)
     }
 
-    /** What one recognizer session heard, plus its voice check (SHARED mode only). */
-    private data class Heard(val hypotheses: List<Hypothesis>, val speaker: SpeakerCheck?)
+    /**
+     * What one listen step heard: transcripts, its voice check (when Nova had the audio: SHARED or
+     * record-first), and whether it was whispered.
+     */
+    private data class Heard(val hypotheses: List<Hypothesis>, val speaker: SpeakerCheck?, val whispered: Boolean = false)
 
-    /** One recognizer session. Returns N-best hypotheses, or null on silence/failure. */
-    private suspend fun listen(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? {
+    /**
+     * Folds a listen result into the conversation. A whispered utterance that Eagle rejects is
+     * kept as unverified rather than dropped (see [SpeakerCheck.forWhisper]). Returns false if
+     * it was someone else.
+     */
+    private fun absorb(heard: Heard, trust: SpeakerTrust): Boolean {
+        val whispered = heard.whispered || heard.speaker?.whisperProfile == true
+        val check = if (whispered) heard.speaker?.forWhisper() else heard.speaker
+        if (!trust.refine(check)) return false
+        if (whispered) enterWhisper(trust)
+        return true
+    }
+
+    /** Marks this conversation as whispered and starts (or extends) whisper state. */
+    private fun enterWhisper(trust: SpeakerTrust) {
+        trust.markWhisper()
+        if (!conversationWhispered) log.info("Whisper mode: quiet replies; simple actions only unless your voice is confirmed")
+        conversationWhispered = true
+        if (!settings.current.whisperDetection) return
+        whisperSession.start(System.currentTimeMillis())
+        whisperExpiry?.cancel()
+        whisperExpiry = scope.launch {
+            delay(whisperSession.remainingMs(System.currentTimeMillis()) + 100)
+            whisperExpiry = null // so endWhisperState doesn't cancel the job it's running in
+            endWhisperState()
+        }
+    }
+
+    /**
+     * Whisper state over (timeout or detection switched off): normal sensitivity, free the model.
+     * NonCancellable: stopping halfway (Porcupine released, not re-created) would leave Nova deaf.
+     */
+    private suspend fun endWhisperState() = withContext(NonCancellable) {
+        whisperSession.end()
+        whisperExpiry?.cancel()
+        whisperExpiry = null
+        whisperStt.release()
+        if (_state.value == PipelineState.IDLE_LISTENING && interaction.tryLock()) {
+            try { stopCapture(); resumeIdle() } finally { interaction.unlock() }
+        }
+    }
+
+    private fun listenRoute(channel: InputChannel, conversationWhispered: Boolean) = WhisperRouting.route(
+        channel = channel,
+        conversationWhispered = conversationWhispered,
+        whisperState = whisperSession.isActive(System.currentTimeMillis()),
+        whisperReady = whisperStt.isAvailable,
+        detectionOn = settings.current.whisperDetection,
+    )
+
+    private fun quietEarcons(channel: InputChannel) =
+        channel == InputChannel.VOICE_MEDIA_BUTTON || conversationWhispered || whisperSession.isActive(System.currentTimeMillis())
+
+    /** Runs the whisper detector off the main thread and logs what it measured. */
+    private suspend fun isWhisper(audio: ShortArray, source: String): Boolean = classify(audio, source)?.isWhisper == true
+
+    private suspend fun classify(audio: ShortArray, source: String): WhisperVerdict? {
+        if (!settings.current.whisperDetection || audio.isEmpty()) return null
+        val verdict = withContext(Dispatchers.Default) { whisperDetector.classify(audio) }
+        log.add(NovaEvent.Whisper(source, verdict.isWhisper, verdict.describe()))
+        return verdict
+    }
+
+    /** One listen step: record-first + Whisper in whisper mode, otherwise SpeechRecognizer. */
+    private suspend fun listen(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? =
+        when (listenRoute(channel, conversationWhispered)) {
+            ListenRoute.RECORD_FIRST -> listenRecorded(channel, timeoutMs, asState)
+            ListenRoute.RECOGNIZER -> listenRecognizer(channel, timeoutMs, asState)
+        }
+
+    /**
+     * Record-first: Nova's own capture runs until the [Endpointer] hears the user stop, then the
+     * clip is checked for whispering, verified by Eagle (raw audio) and transcribed by Whisper
+     * (gain-adjusted copy). No partial transcripts in this mode.
+     */
+    private suspend fun listenRecorded(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? {
+        _state.value = asState
+        _partial.value = ""
+        val route = audioModes.state.value
+        val preferred = if (route.mode == AudioMode.EARPHONE) micRouter.useHeadsetMic(route) else {
+            micRouter.releaseHeadsetLink(); null
+        }
+        // Publish the recorder before the sink, so the mic thread never sees RECORD without it.
+        val rec = ClipRecorder(Endpointer(noSpeechTimeoutMs = timeoutMs, initialFloorDb = backgroundDb))
+        backgroundDb = null
+        recorder = rec
+        frameSink = FrameSink.RECORD
+        try {
+            if (!capture.isRunning) {
+                captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
+                capture.start(AudioCapture.Config(16_000, AudioFeatures.FRAME, preferred, useEffects = route.mode == AudioMode.PHONE), ::onFrame)
+            }
+        } catch (e: Exception) {
+            frameSink = FrameSink.NONE
+            recorder = null
+            log.error("Mic unavailable for recording: ${e.message}")
+            return null
+        }
+        log.add(NovaEvent.AudioRoute(capture.routedDeviceName, micRouter.describeOutput(route), "${channel.label}, ${route.mode.label} mode, record-first (Whisper)"))
+        focus.duck()
+        val start = System.nanoTime()
+        val mic: MicKind
+        val clip = try {
+            withTimeoutOrNull(timeoutMs + MAX_RECORD_MS) {
+                while (!rec.done.isCompleted) {
+                    delay(RECORD_POLL_MS)
+                    if (rec.stalledMs() > MIC_STALL_MS) { log.error("Mic stopped delivering audio"); break }
+                }
+            }
+            rec.finishNow() // no-op unless the loop above gave up early
+            rec.done.await()
+        } finally {
+            focus.release()
+            mic = currentMic()
+            stopCapture()
+            recorder = null
+        }
+        log.add(NovaEvent.Stage("record", (System.nanoTime() - start) / 1_000_000))
+        if (clip == null || clip.speechFrames < MIN_SPEECH_FRAMES) return null
+
+        val whispered = isWhisper(clip.audio, channel.label)
+        val sttStart = System.nanoTime()
+        val result = whisperStt.listen(SttRequest(clip = clip.audio))
+        log.add(NovaEvent.Stage("stt", (System.nanoTime() - sttStart) / 1_000_000))
+        return when (result) {
+            is SttResult.Heard -> {
+                log.add(NovaEvent.Transcript(result.hypotheses.map { it.text }, result.hypotheses.map { it.confidence ?: -1f }, result.engine))
+                Heard(result.hypotheses, verifier.verify(clip.audio, 16_000, mic, SpeechSegment.UTTERANCE), whispered)
+            }
+            SttResult.NoSpeech -> null
+            is SttResult.Failed -> { log.error("Whisper: ${result.message}"); null }
+        }
+    }
+
+    /** One SpeechRecognizer session. Returns N-best hypotheses, or null on silence/failure. */
+    private suspend fun listenRecognizer(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? {
         _state.value = asState
         _partial.value = ""
         val route = audioModes.state.value
@@ -439,8 +644,9 @@ class NovaPipeline(
         return when (result) {
             is SttResult.Heard -> {
                 log.add(NovaEvent.Transcript(result.hypotheses.map { it.text }, result.hypotheses.map { it.confidence ?: -1f }, result.engine))
-                val speaker = audio?.let { verifier.verify(it.toArray(), 16_000, audioMic, SpeechSegment.UTTERANCE) }
-                Heard(result.hypotheses, speaker)
+                val samples = audio?.toArray()
+                val speaker = samples?.let { verifier.verify(it, 16_000, audioMic, SpeechSegment.UTTERANCE) }
+                Heard(result.hypotheses, speaker, whispered = samples != null && isWhisper(samples, channel.label))
             }
             SttResult.NoSpeech -> null
             is SttResult.Failed -> { log.error("Speech recognition: ${result.message}"); null }
@@ -458,7 +664,7 @@ class NovaPipeline(
             // Safety net for replies that end in a question without using ask_user.
             if (!channel.isVoice || !reply.trimEnd().endsWith("?")) return
             val heard = listen(InputChannel.VOICE_FOLLOW_UP, FOLLOW_UP_MS, PipelineState.FOLLOW_UP) ?: return
-            if (!trust.refine(heard.speaker)) {
+            if (!absorb(heard, trust)) {
                 log.info("Follow-up from another voice: conversation ended silently")
                 return
             }
@@ -479,7 +685,7 @@ class NovaPipeline(
             channel = channel,
             audioMode = mode,
             phoneLocked = lockState.isDeviceLocked,
-            whisper = false,
+            whisper = channel.isVoice && whispered(trust),
             speakerConfidence = trust.current.confidence,
             repliesSpoken = shouldSpeak(channel),
             places = places.places(),
@@ -498,10 +704,17 @@ class NovaPipeline(
         if (shouldSpeak(channel)) speak(text)
     }
 
+    /** This conversation counts as whispered: detected, or the whisper voiceprint matched best. */
+    private fun whispered(trust: SpeakerTrust) = conversationWhispered || trust.current.whisperProfile
+
     private suspend fun speak(text: String) {
-        _state.value = PipelineState.SPEAKING
         val mode = audioModes.mode
-        val volume = if (mode == AudioMode.PHONE) settings.current.phoneTtsVolume else 1f
+        val volume = WhisperRouting.replyVolume(mode, conversationWhispered, settings.current.phoneTtsVolume)
+        if (volume == null) {
+            log.info("Whispered request in Phone mode: reply shown as text only")
+            return
+        }
+        _state.value = PipelineState.SPEAKING
         val start = System.nanoTime()
         tts.speak(text, volume, voiceLink = micRouter.isHeadsetLinked)
         log.add(NovaEvent.Stage("tts", (System.nanoTime() - start) / 1_000_000))
@@ -545,8 +758,7 @@ class NovaPipeline(
             audioMode = audioModes.mode,
             deviceLocked = lockState.isDeviceLocked,
             speakerConfidence = trust.current.confidence,
-            // Until M3's whisper detector, a whispered voiceprint match is the whisper signal (stricter only).
-            whisper = trust.current.whisperProfile,
+            whisper = channel.isVoice && whispered(trust),
         )
 
         override suspend fun askUser(question: String): String? {
@@ -558,7 +770,7 @@ class NovaPipeline(
                     speak(question)
                     return when (val r = voiceOrTap(prompt, FOLLOW_UP_MS)) {
                         is Reply.Voice -> r.heard?.takeIf { heard ->
-                            trust.refine(heard.speaker).also { ok -> if (!ok) log.info("Answer from another voice: ignored") }
+                            absorb(heard, trust).also { ok -> if (!ok) log.info("Answer from another voice: ignored") }
                         }?.hypotheses?.let {
                             conversation.add(ChatMessage(ChatRole.USER, it.first().text, InputChannel.VOICE_FOLLOW_UP))
                             UserTurn.renderSpeechAnswer(it)
@@ -587,7 +799,7 @@ class NovaPipeline(
                         is Reply.Voice -> r.heard?.let { heard ->
                             val yes = Replies.isYes(heard.hypotheses.map { it.text })
                             val voiceOk = trust.acceptsSpokenYes(heard.speaker)
-                            trust.refine(heard.speaker)
+                            absorb(heard, trust)
                             if (yes && !voiceOk) log.info("Spoken \"yes\" didn't match your voice well enough: treated as no")
                             yes && voiceOk
                         } ?: false
@@ -646,5 +858,14 @@ class NovaPipeline(
         private const val LOCK_WAIT_MS = 1_500L
         /** 20 s at 16 kHz: longer than the recognizer's max utterance. */
         private const val MAX_UTTERANCE_SAMPLES = 16_000 * 20
+        /** 2 s of pre-roll: the wake phrase plus a little background before it. */
+        private const val WAKE_CLASSIFY_SAMPLES = 16_000 * 2
+        /** Endpointer cap (12 s of speech) plus slack; the recorder normally ends well before. */
+        private const val MAX_RECORD_MS = 14_000L
+        /** Below ≈160 ms of speech there's nothing worth sending to Whisper (it would invent text). */
+        private const val MIN_SPEECH_FRAMES = 5
+        private const val RECORD_POLL_MS = 50L
+        /** A live AudioRecord delivers a frame every 32 ms (zeros if silenced); 1.5 s of nothing = dead. */
+        private const val MIC_STALL_MS = 1_500L
     }
 }

@@ -26,6 +26,8 @@ sealed class NovaEvent {
         val decision: String,
         val detail: String,
     ) : NovaEvent()
+    /** One whisper-detector verdict, with the measurements behind it (for tuning). */
+    data class Whisper(val source: String, val isWhisper: Boolean, val detail: String) : NovaEvent()
     data class Info(val message: String) : NovaEvent()
     data class Error(val message: String) : NovaEvent()
 }

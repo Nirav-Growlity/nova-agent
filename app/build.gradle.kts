@@ -11,8 +11,11 @@ android {
         applicationId = "com.nova.agent"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-m1"
+        versionCode = 3
+        versionName = "0.3.0-m3"
+        // The Nord 6 (and every phone Nova targets) is arm64. Dropping the other ABIs keeps the
+        // native libraries of Porcupine, Eagle and sherpa-onnx/ONNX Runtime from tripling the APK.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -34,6 +37,11 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // sherpa-onnx's JNI library links ONNX Runtime directly; its C / C++ API libraries
+            // (≈8 MB) are only for native callers.
+            excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+        }
         resources {
             // The Anthropic SDK drags in Jackson, OkHttp, Kotlin reflect, swagger and
             // jsonschema-generator jars, several of which ship clashing META-INF files.
@@ -79,6 +87,7 @@ dependencies {
     implementation(libs.anthropic.java)
     implementation(libs.porcupine.android)
     implementation(libs.eagle.android)
+    implementation(libs.sherpa.onnx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

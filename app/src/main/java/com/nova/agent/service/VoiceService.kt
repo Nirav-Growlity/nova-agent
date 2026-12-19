@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
  */
 class VoiceService : LifecycleService() {
     private var inForeground = false
+        set(value) { field = value; running = value }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -89,12 +90,17 @@ class VoiceService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        inForeground = false
         graph.scope.launch { graph.pipeline.disableWakeWord() }
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_STOP = "com.nova.agent.action.STOP"
+
+        /** True while the microphone foreground service is up, i.e. Nova may record from the background. */
+        @Volatile var running = false
+            private set
 
         /** Call only while a Nova activity is visible (Android 14+ FGS microphone rule). */
         fun start(context: Context) {
