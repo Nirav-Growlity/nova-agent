@@ -1,9 +1,8 @@
 package com.nova.agent.apps
 
-import java.text.Normalizer
+import com.nova.agent.core.Fuzzy
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
 
 data class LaunchableApp(val label: String, val packageName: String)
 
@@ -69,39 +68,10 @@ object AppMatcher {
         return AppMatch(app, best.first, best.second)
     }
 
-    /** Lowercase letters and digits only. */
-    fun compact(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKD).lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
-
-    private fun words(text: String): List<String> =
-        Normalizer.normalize(text, Normalizer.Form.NFKD)
-            .replace(Regex("([a-z])([A-Z])"), "$1 $2")
-            .lowercase(Locale.ROOT)
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.isNotEmpty() }
-
+    private fun compact(text: String) = Fuzzy.compact(text)
+    private fun words(text: String) = Fuzzy.words(text)
+    private fun similarity(a: String, b: String) = Fuzzy.similarity(a, b)
     private fun initials(words: List<String>) = words.joinToString("") { it.take(1) }
-
-    /** 1 - normalised Levenshtein distance. */
-    fun similarity(a: String, b: String): Double {
-        if (a.isEmpty() || b.isEmpty()) return 0.0
-        val longest = max(a.length, b.length)
-        return 1.0 - levenshtein(a, b).toDouble() / longest
-    }
-
-    private fun levenshtein(a: String, b: String): Int {
-        var prev = IntArray(b.length + 1) { it }
-        var curr = IntArray(b.length + 1)
-        for (i in 1..a.length) {
-            curr[0] = i
-            for (j in 1..b.length) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                curr[j] = min(min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost)
-            }
-            val t = prev; prev = curr; curr = t
-        }
-        return prev[b.length]
-    }
 
     private val GENERIC_PACKAGE_PARTS = setOf(
         "com", "org", "net", "android", "app", "apps", "mobile", "google", "client", "consumer", "main", "lite",

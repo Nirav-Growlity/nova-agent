@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,6 +89,25 @@ fun SettingsScreen(graph: AppGraph) {
         OutlinedTextField(places, { places = it }, Modifier.fillMaxWidth(), minLines = 3,
             placeholder = { Text("Home = 12 MG Road, Bengaluru\nOffice = Embassy Tech Village, Bellandur") })
         OutlinedButton(onClick = { update { it.copy(savedPlaces = places) } }) { Text("Save places") }
+
+        HorizontalDivider()
+        Section("Learned names")
+        val learned by graph.corrections.all.collectAsState()
+        Text(
+            "Names Nova got wrong and you corrected (\"no, I said Shruti\"). Stored encrypted on this phone only.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (learned.isEmpty()) Text("None yet.", style = MaterialTheme.typography.bodyMedium)
+        learned.asReversed().forEach { c ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "\"${c.heard}\" → ${c.meant} (${c.kind.name.lowercase()})",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { scope.launch { graph.corrections.remove(c) } }) { Text("Forget") }
+            }
+        }
 
         HorizontalDivider()
         Section("Tests")

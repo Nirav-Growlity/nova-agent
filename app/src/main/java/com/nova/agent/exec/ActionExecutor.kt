@@ -1,5 +1,6 @@
 package com.nova.agent.exec
 
+import com.nova.agent.agent.AgentSession
 import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
 import com.nova.agent.core.ConversationStore
@@ -24,7 +25,7 @@ class ActionExecutor(
     private val log: EventLog,
     private val conversation: ConversationStore,
 ) {
-    suspend fun run(toolName: String, input: Map<*, *>, host: InteractionHost): ToolOutcome {
+    suspend fun run(toolName: String, input: Map<*, *>, host: InteractionHost, session: AgentSession): ToolOutcome {
         val tool = registry[toolName] ?: return ToolOutcome("Unknown tool $toolName", isError = true)
         val toolInput = ToolInput(input)
         log.add(NovaEvent.ToolCall(toolName, toolInput.toString()))
@@ -35,16 +36,20 @@ class ActionExecutor(
             is ToolPlan.AskUser -> {
                 val answer = host.askUser(plan.question)
                 if (answer == null) ToolOutcome("The user did not answer.")
-                else ToolOutcome("The user answered: $answer")
+                else ToolOutcome("The user answered: $answer").also { session.addUserWords(listOf(answer)) }
             }
-            is ToolPlan.Action -> runAction(plan, host)
+            is ToolPlan.Action -> runAction(plan, host, session)
         }
-        log.add(NovaEvent.ToolResult(toolName, outcome.text, outcome.isError))
+        if (outcome.untrusted) session.markUntrusted()
+        log.add(NovaEvent.ToolResult(toolName, if (outcome.untrusted) "(${outcome.text.length} chars of app content)" else outcome.text, outcome.isError))
         return outcome
     }
 
-    private suspend fun runAction(plan: ToolPlan.Action, host: InteractionHost): ToolOutcome {
-        val context = host.policyContext()
+    private suspend fun runAction(plan: ToolPlan.Action, host: InteractionHost, session: AgentSession): ToolOutcome {
+        val context = host.policyContext().copy(
+            untrustedContentSeen = session.untrustedContentSeen,
+            userWords = session.userWords(),
+        )
         val decision = policy.evaluate(plan.request, context)
         log.add(NovaEvent.Policy(plan.request.summary, decision::class.simpleName.orEmpty(), decision.reason))
         conversation.add(ChatMessage(ChatRole.POLICY, "${decision::class.simpleName}: ${plan.request.summary} — ${decision.reason}"))
@@ -58,7 +63,7 @@ class ActionExecutor(
             is PolicyDecision.Confirm -> {
                 if (decision.requireUnlock && lockState.isDeviceLocked) {
                     return ToolOutcome(
-                        "Not done: this needs the phone unlocked in Phone mode. Tell the user: \"Unlock your phone and ask me again.\"",
+                        "Not done: this needs the phone unlocked (${decision.reason}). Tell the user: \"${decision.unlockHint}\"",
                         isError = true,
                     )
                 }

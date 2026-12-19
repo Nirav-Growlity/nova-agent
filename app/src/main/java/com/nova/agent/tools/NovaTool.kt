@@ -4,8 +4,11 @@ import com.anthropic.models.messages.Tool
 import com.nova.agent.policy.ActionRequest
 import com.nova.agent.policy.ActionTier
 
-/** What a tool sends back to Claude as its tool_result. */
-data class ToolOutcome(val text: String, val isError: Boolean = false)
+/**
+ * What a tool sends back to Claude as its tool_result. [untrusted]: the text contains content
+ * from other apps or people (notifications), which marks the session (see AgentSession).
+ */
+data class ToolOutcome(val text: String, val isError: Boolean = false, val untrusted: Boolean = false)
 
 /** A tool turns Claude's input into one of these; ActionExecutor carries it out. */
 sealed class ToolPlan {
@@ -38,6 +41,13 @@ interface NovaTool {
 
 /** Typed access to a tool_use input map. */
 class ToolInput(private val values: Map<*, *>) {
-    fun string(key: String): String? = (values[key] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    /** Null when missing, blank, or only quote marks (Claude sometimes sends "\"\"" for "empty"). */
+    fun string(key: String): String? =
+        (values[key] as? String)?.trim()?.takeUnless { v -> v.all { it == '"' || it == '\'' } }
+    fun int(key: String): Int? = when (val v = values[key]) {
+        is Number -> v.toInt()
+        is String -> v.trim().toIntOrNull()
+        else -> null
+    }
     override fun toString(): String = values.entries.joinToString(", ") { "${it.key}=${it.value}" }
 }

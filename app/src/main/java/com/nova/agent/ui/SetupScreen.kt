@@ -48,6 +48,8 @@ fun SetupScreen(graph: AppGraph) {
         Manifest.permission.POST_NOTIFICATIONS,
         Manifest.permission.READ_CONTACTS,
         Manifest.permission.BLUETOOTH_CONNECT,
+        Manifest.permission.CALL_PHONE,
+        Manifest.permission.SEND_SMS,
     )
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refresh++
@@ -63,6 +65,8 @@ fun SetupScreen(graph: AppGraph) {
         Status("Notifications (status, inline reply)", granted(context, Manifest.permission.POST_NOTIFICATIONS))
         Status("Contacts (fixes misheard names)", granted(context, Manifest.permission.READ_CONTACTS))
         Status("Nearby devices (Bluetooth headset mic)", granted(context, Manifest.permission.BLUETOOTH_CONNECT))
+        Status("Phone calls (Nova dials after you say yes)", granted(context, Manifest.permission.CALL_PHONE))
+        Status("SMS (Nova sends texts after you say yes)", granted(context, Manifest.permission.SEND_SMS))
         Button(onClick = { request.launch(permissions) }) { Text("Grant permissions") }
 
         HorizontalDivider()
@@ -126,6 +130,20 @@ fun SetupScreen(graph: AppGraph) {
         Text("Now handled by: ${handler ?: "nobody yet (the phone will ask)"}", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { open(context, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
             Text("Choose Nova for the button")
+        }
+
+        HorizontalDivider()
+        Text("7. Reading notifications", style = MaterialTheme.typography.titleMedium)
+        Status("Notification access", remember(refresh) { graph.phoneNotifications.isGranted() })
+        Text(
+            "Lets Nova read your notifications when you ask (\"read my WhatsApp messages\"). Nova only looks when " +
+                "asked, hides OTPs, codes and phone numbers, and sends the text to Claude to summarise. On the phone speaker it " +
+                "asks first. Android may show a warning: this access can read all notifications. If the switch is greyed " +
+                "out (Nova installed from a file), open Nova's App info → ⋮ → Allow restricted settings, then try again.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(onClick = { open(context, graph.phoneNotifications.settingsIntent()) }) {
+            Text("Allow notification access")
         }
     }
 }

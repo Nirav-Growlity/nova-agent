@@ -46,6 +46,8 @@ class ClaudeAgent(
     private var clientKeyHash = 0
     private val history = mutableListOf<MessageParam>()
     private var lastActivity = 0L
+    /** What ActionPolicy must know about the whole session, not just one request. */
+    val session = AgentSession()
 
     /** System prompt + tools, marked for prompt caching. Built once; never changes. */
     private val systemBlocks = listOf(
@@ -55,13 +57,22 @@ class ClaudeAgent(
             .build()
     )
 
-    fun resetConversation() = synchronized(history) { history.clear() }
+    fun resetConversation() {
+        synchronized(history) { history.clear() }
+        session.reset()
+    }
 
-    suspend fun run(userContent: String, host: InteractionHost): AgentReply = withContext(Dispatchers.IO) {
+    /**
+     * @param userWords what the user said (all speech alternatives) or typed in this turn.
+     * @param untrusted the turn carries text the user didn't write (shared content).
+     */
+    suspend fun run(userContent: String, userWords: List<String>, untrusted: Boolean, host: InteractionHost): AgentReply = withContext(Dispatchers.IO) {
         val anthropic = clientOrNull() ?: return@withContext AgentReply(
             "I need a Claude API key first. Add it in Nova's settings.", "no_api_key"
         )
         if (System.currentTimeMillis() - lastActivity > SESSION_TIMEOUT_MS) resetConversation()
+        session.addUserWords(userWords)
+        if (untrusted) session.markUntrusted()
         val rollbackTo = history.size
         history += MessageParam.ofUser(userContent)
 
@@ -146,7 +157,7 @@ class ClaudeAgent(
             @Suppress("UNCHECKED_CAST")
             val input = runCatching { use._input().convert(Map::class.java) as Map<*, *> }.getOrDefault(emptyMap<String, Any>())
             // The host talks to SpeechRecognizer/TTS/UI state: run tools on the main thread.
-            val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, host) }
+            val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, host, session) }
             ContentBlockParam.ofToolResult(
                 ToolResultBlockParam.builder()
                     .toolUseId(use.id())
@@ -157,7 +168,7 @@ class ClaudeAgent(
         }
 
     private fun textOf(response: Message): String =
-        response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString(" ").trim()
+        PlainText.of(response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString(" "))
 
     private fun truncate(size: Int) {
         while (history.size > size) history.removeAt(history.lastIndex)

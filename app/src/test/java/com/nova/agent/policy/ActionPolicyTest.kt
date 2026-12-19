@@ -157,4 +157,101 @@ class ActionPolicyTest {
         val ctx = PolicyContext(InputChannel.CHAT, AudioMode.EARPHONE, deviceLocked = false, speakerConfidence = 0f)
         assertTrue(policy.evaluate(call, ctx) is PolicyDecision.Confirm)
     }
+
+    // --- M4: personal content, unchecked commands, learning ---------------------------------
+
+    private val readNotifications =
+        ActionRequest("read_notifications", ActionTier.SAFE, "read your notifications", readsPersonalContent = true)
+
+    @Test fun `reading notifications aloud on the phone speaker needs confirmation and unlock`() {
+        val decision = policy.evaluate(readNotifications, voice(AudioMode.PHONE))
+        assertTrue(decision is PolicyDecision.Confirm)
+        decision as PolicyDecision.Confirm
+        assertTrue(decision.requireUnlock)
+        assertEquals("Should I read your notifications?", decision.prompt)
+    }
+
+    @Test fun `reading notifications in earphones or as text is allowed`() {
+        assertTrue(policy.evaluate(readNotifications, voice(AudioMode.EARPHONE)) is PolicyDecision.Allow)
+        assertTrue(policy.evaluate(readNotifications, text(mode = AudioMode.PHONE)) is PolicyDecision.Allow)
+    }
+
+    @Test fun `a doubtful voice can't have notifications read out on the speaker`() {
+        val decision = policy.evaluate(readNotifications, voice(AudioMode.PHONE, confidence = 0.2f))
+        assertTrue(decision is PolicyDecision.Deny)
+    }
+
+    @Test fun `a doubtful voice can't have notifications read even in earphones`() {
+        // e.g. push-to-talk on a locked phone, which starts unverified
+        assertTrue(policy.evaluate(readNotifications, voice(AudioMode.EARPHONE, locked = true, confidence = 0f)) is PolicyDecision.Deny)
+        assertTrue(policy.evaluate(readNotifications, voice(AudioMode.EARPHONE, whisper = true, confidence = 0.6f)) is PolicyDecision.Deny)
+    }
+
+    @Test fun `an unchecked voice command needs unlock for calls even with earphones`() {
+        val call = ActionRequest("call_contact", ActionTier.SENSITIVE, "call Shruti")
+        val decision = policy.evaluate(call, voice(AudioMode.EARPHONE).copy(commandUnverified = true))
+        assertTrue(decision is PolicyDecision.Confirm)
+        decision as PolicyDecision.Confirm
+        assertTrue(decision.requireUnlock)
+        assertEquals(PolicyDecision.Confirm.HANDS_FREE_HINT, decision.unlockHint)
+    }
+
+    @Test fun `a checked voice command in earphones confirms without unlock`() {
+        val call = ActionRequest("call_contact", ActionTier.SENSITIVE, "call Shruti")
+        val decision = policy.evaluate(call, voice(AudioMode.EARPHONE)) as PolicyDecision.Confirm
+        assertFalse(decision.requireUnlock)
+    }
+
+    @Test fun `unchecked commands don't affect SAFE actions or typed commands`() {
+        assertTrue(policy.evaluate(navigate, voice().copy(commandUnverified = true)) is PolicyDecision.Allow)
+        val call = ActionRequest("call_contact", ActionTier.SENSITIVE, "call Shruti")
+        val typed = text(mode = AudioMode.EARPHONE).copy(commandUnverified = true)
+        assertFalse((policy.evaluate(call, typed) as PolicyDecision.Confirm).requireUnlock)
+    }
+
+    private fun learn(heard: String) =
+        ActionRequest("remember_correction", ActionTier.SAFE, "remember that \"$heard\" means Shruti Rao", learnsFrom = heard)
+
+    @Test fun `a correction from the user's own words is learned`() {
+        val ctx = voice().copy(userWords = listOf("call shooty", "call shoot e"))
+        assertTrue(policy.evaluate(learn("shooty"), ctx) is PolicyDecision.Allow)
+    }
+
+    @Test fun `a correction the user never said is refused`() {
+        val ctx = voice().copy(userWords = listOf("call mom"))
+        val decision = policy.evaluate(learn("shooty"), ctx)
+        assertTrue(decision is PolicyDecision.Deny)
+        assertEquals("I can only learn a name you said yourself.", (decision as PolicyDecision.Deny).message)
+    }
+
+    @Test fun `a correction must be whole words the user said, ignoring spacing`() {
+        val ctx = voice().copy(userWords = listOf("call shoo tea now"))
+        assertTrue(policy.evaluate(learn("shootea"), ctx) is PolicyDecision.Allow)
+        assertTrue(policy.evaluate(learn("shoo tea"), ctx) is PolicyDecision.Allow)
+        assertTrue(policy.evaluate(learn("shooty"), ctx) is PolicyDecision.Deny)
+        assertTrue(policy.evaluate(learn("hoo"), ctx) is PolicyDecision.Deny)
+        assertTrue(policy.evaluate(learn("teanow"), ctx) is PolicyDecision.Allow)
+    }
+
+    @Test fun `a doubtful voice can't teach names`() {
+        val ctx = voice(confidence = 0.1f).copy(userWords = listOf("call shooty"))
+        assertTrue(policy.evaluate(learn("shooty"), ctx) is PolicyDecision.Deny)
+    }
+
+    @Test fun `short fragments are never learned`() {
+        val ctx = voice().copy(userWords = listOf("call a to b"))
+        assertTrue(policy.evaluate(learn("a"), ctx) is PolicyDecision.Deny)
+        assertTrue(policy.evaluate(learn("to"), ctx) is PolicyDecision.Deny)
+    }
+
+    @Test fun `nothing is learned after notifications entered the conversation`() {
+        val ctx = voice().copy(userWords = listOf("call shooty"), untrustedContentSeen = true)
+        assertTrue(policy.evaluate(learn("shooty"), ctx) is PolicyDecision.Deny)
+    }
+
+    @Test fun `saying a payment app name out loud does not unlock it`() {
+        val pay = ActionRequest("open_app", ActionTier.SAFE, "open PhonePe", targetPackage = "com.phonepe.app")
+        val decision = policy.evaluate(pay, voice().copy(userWords = listOf("open phonepe")))
+        assertTrue(decision is PolicyDecision.Deny && decision.forbidden)
+    }
 }
