@@ -38,6 +38,8 @@ data class NovaSettings(
     val voiceCheckEnabled: Boolean = true,
     /** Eagle mean score below this = someone else, dropped silently. Tune with "Test my voice". */
     val speakerRejectThreshold: Float = 0.3f,
+    /** M3: notice whispering (quiet replies, Whisper transcription, simple actions unless verified). */
+    val whisperDetection: Boolean = true,
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -65,6 +67,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             prefs[LISTENING] = next.listeningEnabled
             prefs[VOICE_CHECK] = next.voiceCheckEnabled
             prefs[REJECT_BELOW] = next.speakerRejectThreshold
+            prefs[WHISPER_DETECTION] = next.whisperDetection
         }
     }
 
@@ -81,6 +84,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         listeningEnabled = p[LISTENING] ?: true,
         voiceCheckEnabled = p[VOICE_CHECK] ?: true,
         speakerRejectThreshold = p[REJECT_BELOW] ?: 0.3f,
+        whisperDetection = p[WHISPER_DETECTION] ?: true,
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -99,5 +103,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val LISTENING = booleanPreferencesKey("listening_enabled")
         val VOICE_CHECK = booleanPreferencesKey("voice_check_enabled")
         val REJECT_BELOW = floatPreferencesKey("speaker_reject_threshold")
+        val WHISPER_DETECTION = booleanPreferencesKey("whisper_detection")
     }
 }

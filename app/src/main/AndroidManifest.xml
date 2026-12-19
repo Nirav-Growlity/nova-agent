@@ -25,6 +25,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Setup: which app answers the earbud button's "voice command" -->
+        <intent>
+            <action android:name="android.intent.action.VOICE_COMMAND" />
+        </intent>
         <!-- TextToSpeech engine -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
@@ -82,6 +86,21 @@
             android:theme="@style/Theme.Nova.Translucent">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
+        </activity>
+
+        <!-- Earbud / headset button long-press ("voice command"): listen without a wake word -->
+        <activity
+            android:name=".input.VoiceTriggerActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity="com.nova.agent.trigger"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

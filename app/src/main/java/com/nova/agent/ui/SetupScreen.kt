@@ -110,7 +110,33 @@ fun SetupScreen(graph: AppGraph) {
         Status("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty())
         Text("On the Voice tab, record your voice on the phone mic and on your earphones, in your normal voice and in a whisper. " +
             "After that Nova ignores other voices.", style = MaterialTheme.typography.bodySmall)
+
+        HorizontalDivider()
+        Text("6. Earbud button (silent trigger)", style = MaterialTheme.typography.titleMedium)
+        val handler = remember(refresh) { voiceCommandHandler(context) }
+        Status("Earbud long-press opens Nova", handler == context.packageName)
+        Text(
+            "Long-pressing the button on Bluetooth earbuds (or a wired headset) asks the phone to \"start voice " +
+                "recognition\". Point that at Nova and it listens without the wake word, quietly. Tap below and pick " +
+                "Nova, then \"Always\". If Google or Gemini answers instead, it is set as the default for this: open " +
+                "its App info → Open by default → clear defaults (or set Digital assistant app to None), then try again. " +
+                "Listening must be on (Settings tab), and the Whisper model on the Voice tab makes whispered commands work best.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Text("Now handled by: ${handler ?: "nobody yet (the phone will ask)"}", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { open(context, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+            Text("Choose Nova for the button")
+        }
     }
+}
+
+/** Package that gets ACTION_VOICE_COMMAND without asking, or null if the phone shows a chooser. */
+private fun voiceCommandHandler(context: Context): String? {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_VOICE_COMMAND)
+    val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName }.toSet()
+    // With no default, resolveActivity returns the chooser, which isn't one of the handlers.
+    return pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeIf { it in handlers }
 }
 
 @Composable

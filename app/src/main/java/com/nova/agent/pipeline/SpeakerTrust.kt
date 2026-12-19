@@ -21,6 +21,15 @@ class SpeakerTrust(initial: SpeakerCheck) {
     }
 
     /**
+     * The request was whispered. A whisper whose speaker nobody actually checked (voice check
+     * off, no voiceprints) counts as unverified, so ActionPolicy keeps it to SAFE actions.
+     * Scored checks and trusted triggers (unlocked push-to-talk) are left alone.
+     */
+    fun markWhisper() {
+        if (current.assumed) current = SpeakerCheck.unverified("${current.engine}; whisper, no voiceprint to check")
+    }
+
+    /**
      * Whether a spoken "yes" may confirm a SENSITIVE action. An unscored "yes" (usually too short
      * for Eagle) falls back to the conversation's trust, which ActionPolicy already accepted for
      * this action. A scored one must meet the same bar ActionPolicy uses.

@@ -25,7 +25,7 @@ class EagleSpeakerVerifier(
         get() = settings.current.voiceCheckEnabled && store.enrolled.value.isNotEmpty()
 
     override suspend fun verify(audio: ShortArray, sampleRate: Int, mic: MicKind, segment: SpeechSegment): SpeakerCheck {
-        if (!isActive) return SpeakerCheck.owner(if (store.enrolled.value.isEmpty()) "voice check: not enrolled" else "voice check off")
+        if (!isActive) return SpeakerCheck.assumedOwner(if (store.enrolled.value.isEmpty()) "voice check: not enrolled" else "voice check off")
         return check(audio, sampleRate, mic, segment)
     }
 

@@ -56,6 +56,7 @@ private fun title(e: NovaEvent) = when (e) {
     is NovaEvent.Claude -> "CLAUDE"
     is NovaEvent.Launch -> "LAUNCH"
     is NovaEvent.Speaker -> "VOICE CHECK (${e.segment})"
+    is NovaEvent.Whisper -> "WHISPER? (${e.source})"
     is NovaEvent.Info -> "INFO"
     is NovaEvent.Error -> "ERROR"
 }
@@ -74,6 +75,7 @@ private fun detail(e: NovaEvent) = when (e) {
     is NovaEvent.Claude -> "stop=${e.stopReason} in=${e.inputTokens} out=${e.outputTokens} cacheRead=${e.cacheRead} cacheWrite=${e.cacheWrite}"
     is NovaEvent.Launch -> "${e.target} via ${e.path}\n${e.detail}"
     is NovaEvent.Speaker -> "${e.decision} · ${e.mic} · score ${e.score?.let { "%.2f".format(it) } ?: "n/a"} · confidence ${"%.2f".format(e.confidence)}\n${e.detail}"
+    is NovaEvent.Whisper -> "${if (e.isWhisper) "whisper" else "normal voice"} · ${e.detail}"
     is NovaEvent.Info -> e.message
     is NovaEvent.Error -> e.message
 }

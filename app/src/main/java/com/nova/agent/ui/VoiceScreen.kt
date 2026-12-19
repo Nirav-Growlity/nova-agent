@@ -41,10 +41,12 @@ import com.nova.agent.voice.speaker.MicKind
 import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
 import com.nova.agent.voice.speaker.VoiceProfileKind
+import com.nova.agent.voice.whisper.WhisperModel
+import com.nova.agent.voice.whisper.WhisperModelStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Enroll, test and manage the owner's voiceprints (M2 voice check). */
+/** Voice check (M2: enroll, test and manage voiceprints) and whisper mode (M3). */
 @Composable
 fun VoiceScreen(graph: AppGraph) {
     val scope = rememberCoroutineScope()
@@ -166,9 +168,65 @@ fun VoiceScreen(graph: AppGraph) {
             "Voiceprints are encrypted with a key held in the Android Keystore, stay on this phone, and are never backed up.",
             style = MaterialTheme.typography.bodySmall,
         )
+
+        HorizontalDivider()
+        WhisperSection(graph)
         Spacer(Modifier.height(24.dp))
     }
 }
+
+@Composable
+private fun WhisperSection(graph: AppGraph) {
+    val scope = rememberCoroutineScope()
+    val s by graph.settings.settings.collectAsState()
+    val model by graph.whisperModels.state.collectAsState()
+
+    Text("Whisper mode", style = MaterialTheme.typography.titleLarge)
+    Text(
+        "Whisper to Nova and it answers quietly: softly in your earphones, or as text only when it would use the phone " +
+            "speaker. Whispered requests can only do simple things unless your voice is confirmed.",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Notice whispering", Modifier.weight(1f))
+        Switch(s.whisperDetection, { v -> scope.launch { graph.settings.update { it.copy(whisperDetection = v) } } })
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("On-device Whisper model", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${WhisperModel.TITLE}, ${mb(WhisperModel.totalBytes)}. Transcribes whispers (and the earbud button) on this phone. " +
+                    "Without it, Nova still notices whispers but Android's recognizer has to understand them.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            when (val m = model) {
+                WhisperModelStore.State.Missing ->
+                    Button(onClick = graph.whisperModels::download) { Text("Download (${mb(WhisperModel.totalBytes)})") }
+                is WhisperModelStore.State.Downloading -> {
+                    LinearProgressIndicator(progress = { m.fraction }, modifier = Modifier.fillMaxWidth())
+                    Text("${mb(m.doneBytes)} of ${mb(m.totalBytes)}", style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = graph.whisperModels::cancel) { Text("Cancel") }
+                }
+                WhisperModelStore.State.Ready -> {
+                    Text("Ready.", color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(onClick = {
+                        scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() }
+                    }) { Text("Delete model") }
+                }
+                is WhisperModelStore.State.Failed -> {
+                    Text(m.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = graph.whisperModels::download) { Text("Try again") }
+                }
+            }
+            Text(
+                "Downloaded from Hugging Face (pinned version, checked against its SHA-256), stored only on this phone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+private fun mb(bytes: Long) = "%.0f MB".format(bytes / 1_048_576.0)
 
 @Composable
 private fun ProfileCard(
