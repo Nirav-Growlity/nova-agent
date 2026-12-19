@@ -1,21 +1,33 @@
 package com.nova.agent.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.nova.agent.core.AppGraph
 import com.nova.agent.core.NovaEvent
@@ -27,19 +39,47 @@ import java.util.Locale
 @Composable
 fun DebugScreen(graph: AppGraph) {
     val events by graph.log.events.collectAsState()
-    val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 8.dp)) {
-            Text("${events.size} events, newest first", Modifier.padding(12.dp), style = MaterialTheme.typography.labelMedium)
-            TextButton(onClick = { graph.log.clear() }) { Text("Clear") }
+    val time = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Trace", style = MaterialTheme.typography.displaySmall, color = Nova.text)
+                Text("${events.size} events, newest first", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+            }
+            NovaButton("Clear", { graph.log.clear() }, tone = Tone.Ghost, enabled = events.isNotEmpty())
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(events.asReversed()) { e ->
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Text(time.format(Date(e.timestamp)) + "  " + title(e), style = MaterialTheme.typography.labelMedium, color = color(e))
-                    Text(detail(e), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+        if (events.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                IconChip(NovaIcons.Trace, 48.dp)
+                Text("Nothing yet", style = MaterialTheme.typography.titleLarge, color = Nova.text, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                Text("Transcripts, tool calls, policy verdicts and latencies show up here as Nova works",
+                    style = MaterialTheme.typography.bodySmall, color = Nova.textDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                // Key = position in the log (oldest = 0), so new events slide in on top without reusing keys.
+                itemsIndexed(events.asReversed(), key = { i, _ -> events.size - 1 - i }) { _, e ->
+                    val c = color(e)
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).animateItem()) {
+                        // Timeline rail with a node per event.
+                        Box(Modifier.width(16.dp).fillMaxHeight()) {
+                            Box(Modifier.align(Alignment.TopCenter).width(1.dp).fillMaxHeight().background(Nova.line))
+                            Box(Modifier.align(Alignment.TopCenter).padding(top = 16.dp).size(8.dp).clip(CircleShape).background(c))
+                        }
+                        Column(
+                            Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp)).background(Nova.surface)
+                                .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(title(e), style = MaterialTheme.typography.labelMedium, color = Nova.text, modifier = Modifier.weight(1f))
+                                Text(time.format(Date(e.timestamp)), style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+                            }
+                            Text(detail(e), style = MaterialTheme.typography.labelSmall.copy(fontFamily = Mono), color = Nova.textDim)
+                        }
+                    }
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -80,10 +120,11 @@ private fun detail(e: NovaEvent) = when (e) {
     is NovaEvent.Error -> e.message
 }
 
-@Composable
 private fun color(e: NovaEvent) = when (e) {
-    is NovaEvent.Error -> MaterialTheme.colorScheme.error
-    is NovaEvent.Policy -> Color(0xFF8E44AD)
-    is NovaEvent.Stage -> MaterialTheme.colorScheme.tertiary
-    else -> MaterialTheme.colorScheme.primary
+    is NovaEvent.Error -> Nova.danger
+    is NovaEvent.Policy -> Nova.ok
+    is NovaEvent.Stage -> Nova.textFaint
+    is NovaEvent.Transcript, is NovaEvent.Speaker, is NovaEvent.Whisper -> Nova.tide
+    is NovaEvent.ToolCall, is NovaEvent.ToolResult, is NovaEvent.Claude, is NovaEvent.Launch -> Nova.ember
+    else -> Nova.textDim
 }

@@ -1,5 +1,10 @@
 <resources>
-    <style name="Theme.Nova" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dark window so launch never flashes white behind Nova's night palette. -->
+    <style name="Theme.Nova" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nova_ink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 
     <!-- Floating sheets: see-through, no animation flash -->
     <style name="Theme.Nova.Translucent" parent="android:Theme.Material.Light.NoActionBar">

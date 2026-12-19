@@ -1,6 +1,18 @@
 package com.nova.agent.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,13 +26,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,44 +79,72 @@ fun NovaSheet(
         sharedText = null
     }
 
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(380, easing = NovaEase)) }
+
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+            .graphicsLayer { alpha = appear.value }
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.6f))))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close Nova", onClick = onDismiss)
             .imePadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+        val shape = RoundedCornerShape(20.dp)
+        Box(
+            Modifier
+                .padding(8.dp)
+                .fillMaxWidth()
+                .graphicsLayer { translationY = (1f - appear.value) * 48.dp.toPx() }
+                .clip(shape)
+                .background(Nova.night)
+                .border(1.dp, Nova.line, shape)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Nova · ${state.label}", style = MaterialTheme.typography.titleMedium)
-                if (partial.isNotBlank() && state.isBusy) {
-                    Text("“$partial”", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            AmbientBackground(state, Modifier.matchParentSize())
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.align(Alignment.CenterHorizontally).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Nova.lit))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VoiceOrb(state, 64.dp)
+                    Column(Modifier.weight(1f)) {
+                        Eyebrow("Nova · ${channel.label}")
+                        Text(state.label, style = MaterialTheme.typography.titleLarge, color = Nova.text)
+                    }
                 }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                if (partial.isNotBlank() && state.isBusy) {
+                    Text("“$partial”", style = MaterialTheme.typography.bodyLarge, color = Nova.tide)
+                }
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     recent.forEach { MessageRow(it) }
                 }
                 PromptBar(prompt) { graph.pipeline.prompts.answer(it) }
                 sharedText?.let {
-                    Text("Shared: ${it.take(160)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.surface)
+                            .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(12.dp),
+                    ) {
+                        Eyebrow("Shared")
+                        Text(it.take(160), style = MaterialTheme.typography.bodySmall, color = Nova.textDim)
+                    }
                 }
                 if (showInput) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = text,
-                            onValueChange = { text = it },
-                            placeholder = { Text(if (sharedText != null) "What should I do with this?" else "Tell Nova…") },
-                            modifier = Modifier.weight(1f).focusRequester(focus),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { send() }),
+                        NovaField(
+                            text, { text = it },
+                            placeholder = if (sharedText != null) "What should Nova do with this?" else "Ask Nova",
+                            modifier = Modifier.weight(1f),
+                            fieldModifier = Modifier.focusRequester(focus),
+                            imeAction = ImeAction.Send,
+                            onAction = ::send,
                         )
-                        Button(onClick = { send() }) { Text("Send") }
+                        FilledIconButton(
+                            onClick = ::send,
+                            modifier = Modifier.size(44.dp),
+                            shape = MaterialTheme.shapes.small,
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Nova.accent, contentColor = Nova.onAccent),
+                        ) { Icon(NovaIcons.Send, "Send", modifier = Modifier.size(20.dp)) }
                     }
                     LaunchedEffect(Unit) {
                         focus.requestFocus()

@@ -1,25 +1,26 @@
 package com.nova.agent.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,16 +32,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.nova.agent.core.AppGraph
+import com.nova.agent.pipeline.PipelineState
 import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.voice.speaker.MicKind
 import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
 import com.nova.agent.voice.speaker.VoiceProfileKind
+import com.nova.agent.voice.speaker.VoiceStyle
 import com.nova.agent.voice.whisper.WhisperModel
 import com.nova.agent.voice.whisper.WhisperModelStore
 import kotlinx.coroutines.Job
@@ -75,7 +80,7 @@ fun VoiceScreen(graph: AppGraph) {
             try {
                 val outcome = voice.enroll(kind) { p -> scope.launch { progress = p } }
                 message = when (outcome) {
-                    VoiceEnrollment.Outcome.Saved -> "Saved: ${kind.title}."
+                    VoiceEnrollment.Outcome.Saved -> "Saved ${kind.title}"
                     is VoiceEnrollment.Outcome.Failed -> outcome.message
                 }
             } finally {
@@ -85,93 +90,123 @@ fun VoiceScreen(graph: AppGraph) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    val on = enrolled.isNotEmpty() && s.voiceCheckEnabled
+    ScreenColumn(
+        title = "Voice check",
+        subtitle = when {
+            enrolled.isEmpty() -> "Off until you enroll a voiceprint. Until then Nova answers any voice, as before."
+            !s.voiceCheckEnabled -> "Switched off. Nova answers any voice."
+            else -> "On. Other voices are ignored silently. ${enrolled.size} of 4 voiceprints enrolled."
+        },
+        trailing = { StatusPill(if (on) "On" else "Off", if (on) Nova.ok else Nova.slate) },
     ) {
-        Text("Voice check", style = MaterialTheme.typography.titleLarge)
-        Text(
-            when {
-                enrolled.isEmpty() -> "Off until you enroll a voiceprint. Until then Nova answers any voice, as before."
-                !s.voiceCheckEnabled -> "Switched off. Nova answers any voice."
-                else -> "On. Other voices are ignored silently. ${enrolled.size} of 4 voiceprints enrolled."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Check my voice", Modifier.weight(1f))
-            Switch(s.voiceCheckEnabled, { v -> scope.launch { graph.settings.update { it.copy(voiceCheckEnabled = v) } } })
-        }
-        if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT) {
-            Notice(
-                "In Direct recognizer mode only the wake word is checked, not the command after it. " +
-                    "Shared mode checks commands and spoken answers too.",
-                action = "Use Shared mode",
-            ) { scope.launch { graph.settings.update { it.copy(recognizerAudio = RecognizerAudio.SHARED) } } }
+        Panel(Modifier.enter(1)) {
+            ToggleRow("Check my voice", s.voiceCheckEnabled, { v -> scope.launch { graph.settings.update { it.copy(voiceCheckEnabled = v) } } },
+                subtitle = "Ignore commands from anyone who isn't you")
+            if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT) {
+                Notice(
+                    "In Direct recognizer mode only the wake word is checked, not the command after it. " +
+                        "Shared mode checks commands and spoken answers too.",
+                    action = "Use Shared mode",
+                ) { scope.launch { graph.settings.update { it.copy(recognizerAudio = RecognizerAudio.SHARED) } } }
+            }
         }
 
-        recording?.let { kind ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Recording: ${kind.title}", style = MaterialTheme.typography.titleMedium)
-                    Text(kind.instruction + " Find a quiet spot.", style = MaterialTheme.typography.bodyMedium)
-                    LinearProgressIndicator(progress = { progress.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                    Text("${progress.percent.toInt()}%", style = MaterialTheme.typography.bodySmall)
-                    progress.hint?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    ENROLL_SENTENCES.forEach { Text("“$it”", style = MaterialTheme.typography.bodyLarge) }
-                    OutlinedButton(onClick = { job?.cancel(); message = "Cancelled." }) { Text("Cancel") }
+        AnimatedVisibility(recording != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            var shown by remember { mutableStateOf(recording) }
+            if (recording != null) shown = recording
+            shown?.let { kind -> RecordingPanel(kind, progress) { job?.cancel(); message = "Cancelled" } }
+        }
+        AnimatedVisibility(message.isNotBlank(), enter = fadeIn(), exit = fadeOut()) {
+            StatusPill(message, Nova.textFaint)
+        }
+
+        Row(Modifier.padding(top = 8.dp)) {
+            Text("Voiceprints", style = MaterialTheme.typography.titleMedium, color = Nova.text, modifier = Modifier.weight(1f))
+            Text("${enrolled.size} of 4", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+        }
+        VoiceProfileKind.entries.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.enter(2 + row)) {
+                pair.forEach { kind ->
+                    val headsetMissing = kind.mic == MicKind.HEADSET && route.headsetMic == null
+                    ProfileTile(
+                        kind = kind,
+                        enrolled = kind in enrolled,
+                        stale = kind in stale,
+                        busy = recording != null || testing,
+                        blockedReason = if (headsetMissing) "Needs earphones with a mic" else null,
+                        onEnroll = { enroll(kind) },
+                        onDelete = { scope.launch { voice.delete(kind); message = "Deleted ${kind.title}" } },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
-        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
 
-        HorizontalDivider()
-        Text("Voiceprints", style = MaterialTheme.typography.titleMedium)
-        VoiceProfileKind.entries.forEach { kind ->
-            val headsetMissing = kind.mic == MicKind.HEADSET && route.headsetMic == null
-            ProfileCard(
-                kind = kind,
-                enrolled = kind in enrolled,
-                stale = kind in stale,
-                busy = recording != null || testing,
-                blockedReason = if (headsetMissing) "Connect earphones with a mic to record this one." else null,
-                onEnroll = { enroll(kind) },
-                onDelete = { scope.launch { voice.delete(kind); message = "Deleted: ${kind.title}." } },
-            )
+        Panel(Modifier.enter(4)) {
+            val testMic = voice.currentMic()
+            PanelTitle("Test", NovaIcons.Flask)
+            Hint("Tap, then say a sentence. Nova records 4 seconds on the ${testMic.label} and scores it against each voiceprint.")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                NovaButton(
+                    if (testing) "Listening…" else "Test my voice",
+                    onClick = {
+                        testing = true
+                        testResult = null
+                        job = scope.launch {
+                            try { testResult = voice.test(testMic) } finally { testing = false; job = null }
+                        }
+                    },
+                    tone = Tone.Primary, icon = NovaIcons.Mic,
+                    enabled = recording == null && !testing && enrolled.any { it.mic == testMic },
+                )
+                if (testing) LiveBars(Nova.tide, true, Modifier.size(width = 40.dp, height = 22.dp), bars = 7)
+            }
+            testResult?.let { TestResultView(it, s.speakerRejectThreshold) }
         }
 
-        HorizontalDivider()
-        Text("Test", style = MaterialTheme.typography.titleMedium)
-        val testMic = voice.currentMic()
-        Text("Say a sentence after tapping; Nova records 4 seconds on the ${testMic.label} and shows the score against each voiceprint.",
-            style = MaterialTheme.typography.bodySmall)
-        Button(enabled = recording == null && !testing && enrolled.any { it.mic == testMic }, onClick = {
-            testing = true
-            testResult = null
-            job = scope.launch {
-                try { testResult = voice.test(testMic) } finally { testing = false; job = null }
-            }
-        }) { Text(if (testing) "Listening…" else "Test my voice") }
-        testResult?.let { TestResultView(it, s.speakerRejectThreshold) }
+        Panel(Modifier.enter(5)) {
+            PanelTitle("Tuning", NovaIcons.Tune)
+            SliderRow("Reject below", "%.2f".format(s.speakerRejectThreshold), s.speakerRejectThreshold,
+                { v -> scope.launch { graph.settings.update { it.copy(speakerRejectThreshold = v) } } }, 0.1f..0.6f)
+            Hint(
+                "Scores under this are treated as someone else and ignored. Scores under 0.5 (0.8 for whispers) " +
+                    "only allow simple actions. Use the test above, and the Trace tab, to pick a value that never rejects you.",
+            )
+            Hint("Voiceprints are encrypted with a key held in the Android Keystore, stay on this phone, and are never backed up.", Nova.textFaint)
+        }
 
-        HorizontalDivider()
-        Text("Tuning", style = MaterialTheme.typography.titleMedium)
-        Text("Reject below: ${"%.2f".format(s.speakerRejectThreshold)}", style = MaterialTheme.typography.bodyMedium)
-        Slider(s.speakerRejectThreshold, { v -> scope.launch { graph.settings.update { it.copy(speakerRejectThreshold = v) } } },
-            valueRange = 0.1f..0.6f)
-        Text(
-            "Scores under this are treated as someone else and ignored. Scores under 0.5 (0.8 for whispers) " +
-                "only allow simple actions. Use the test above, and the Debug tab, to pick a value that never rejects you.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            "Voiceprints are encrypted with a key held in the Android Keystore, stay on this phone, and are never backed up.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        HorizontalDivider()
         WhisperSection(graph)
-        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun RecordingPanel(kind: VoiceProfileKind, progress: VoiceEnrollment.Progress, onCancel: () -> Unit) {
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                VoiceOrb(PipelineState.ENROLLING, 84.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Eyebrow("Recording", Nova.tide)
+                Text(kind.title, style = MaterialTheme.typography.titleLarge, color = Nova.text)
+                Text("${progress.percent.toInt()}%", style = MaterialTheme.typography.labelSmall, color = Nova.tide)
+            }
+        }
+        LinearProgressIndicator(
+            progress = { progress.percent / 100f },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+            color = Nova.tide, trackColor = Nova.lit, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {},
+        )
+        Hint(kind.instruction + " Find a quiet spot.")
+        progress.hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Nova.text) }
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.raised).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ENROLL_SENTENCES.forEach { Text("“$it”", style = MaterialTheme.typography.bodyLarge, color = Nova.text) }
+        }
+        NovaButton("Cancel", onCancel, tone = Tone.Ghost, icon = NovaIcons.Close)
     }
 }
 
@@ -181,55 +216,56 @@ private fun WhisperSection(graph: AppGraph) {
     val s by graph.settings.settings.collectAsState()
     val model by graph.whisperModels.state.collectAsState()
 
-    Text("Whisper mode", style = MaterialTheme.typography.titleLarge)
-    Text(
-        "Whisper to Nova and it answers quietly: softly in your earphones, or as text only when it would use the phone " +
-            "speaker. Whispered requests can only do simple things unless your voice is confirmed.",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Notice whispering", Modifier.weight(1f))
-        Switch(s.whisperDetection, { v -> scope.launch { graph.settings.update { it.copy(whisperDetection = v) } } })
-    }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("On-device Whisper model", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "${WhisperModel.TITLE}, ${mb(WhisperModel.totalBytes)}. Transcribes whispers (and the earbud button) on this phone. " +
-                    "Without it, Nova still notices whispers but Android's recognizer has to understand them.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            when (val m = model) {
-                WhisperModelStore.State.Missing ->
-                    Button(onClick = graph.whisperModels::download) { Text("Download (${mb(WhisperModel.totalBytes)})") }
-                is WhisperModelStore.State.Downloading -> {
-                    LinearProgressIndicator(progress = { m.fraction }, modifier = Modifier.fillMaxWidth())
-                    Text("${mb(m.doneBytes)} of ${mb(m.totalBytes)}", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = graph.whisperModels::cancel) { Text("Cancel") }
-                }
-                WhisperModelStore.State.Ready -> {
-                    Text("Ready.", color = MaterialTheme.colorScheme.primary)
-                    OutlinedButton(onClick = {
-                        scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() }
-                    }) { Text("Delete model") }
-                }
-                is WhisperModelStore.State.Failed -> {
-                    Text(m.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = graph.whisperModels::download) { Text("Try again") }
-                }
+    Panel(Modifier.enter(6)) {
+        PanelTitle("Whisper mode", NovaIcons.Whisper)
+        Hint(
+            "Whisper to Nova and it answers quietly: softly in your earphones, or as text only when it would use the phone " +
+                "speaker. Whispered requests can only do simple things unless your voice is confirmed.",
+        )
+        ToggleRow("Notice whispering", s.whisperDetection, { v -> scope.launch { graph.settings.update { it.copy(whisperDetection = v) } } })
+        Hairline()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("On-device Whisper model", style = MaterialTheme.typography.titleSmall, color = Nova.text)
+                Text("${WhisperModel.TITLE} · ${mb(WhisperModel.totalBytes)}", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
             }
-            Text(
-                "Downloaded from Hugging Face (pinned version, checked against its SHA-256), stored only on this phone.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            when (model) {
+                WhisperModelStore.State.Ready -> StatusPill("Ready", Nova.ok)
+                is WhisperModelStore.State.Downloading -> StatusPill("Downloading", Nova.accent, live = true)
+                is WhisperModelStore.State.Failed -> StatusPill("Failed", Nova.danger)
+                WhisperModelStore.State.Missing -> StatusPill("Not installed", Nova.textFaint)
+            }
         }
+        Hint(
+            "Transcribes whispers (and the earbud button) on this phone. " +
+                "Without it, Nova still notices whispers but Android's recognizer has to understand them.",
+        )
+        when (val m = model) {
+            WhisperModelStore.State.Missing ->
+                NovaButton("Download (${mb(WhisperModel.totalBytes)})", graph.whisperModels::download, tone = Tone.Tonal)
+            is WhisperModelStore.State.Downloading -> {
+                LinearProgressIndicator(
+                    progress = { m.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = Nova.accent, trackColor = Nova.lit, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {},
+                )
+                Text("${mb(m.doneBytes)} of ${mb(m.totalBytes)}", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
+                NovaButton("Cancel", graph.whisperModels::cancel, tone = Tone.Ghost)
+            }
+            WhisperModelStore.State.Ready ->
+                NovaButton("Delete model", { scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() } }, tone = Tone.Danger, icon = NovaIcons.Trash)
+            is WhisperModelStore.State.Failed -> {
+                Text(m.message, color = Nova.danger, style = MaterialTheme.typography.bodySmall)
+                NovaButton("Try again", graph.whisperModels::download, tone = Tone.Tonal)
+            }
+        }
+        Hint("Downloaded from Hugging Face (pinned version, checked against its SHA-256), stored only on this phone.", Nova.textFaint)
     }
 }
 
 private fun mb(bytes: Long) = "%.0f MB".format(bytes / 1_048_576.0)
 
 @Composable
-private fun ProfileCard(
+private fun ProfileTile(
     kind: VoiceProfileKind,
     enrolled: Boolean,
     stale: Boolean,
@@ -237,56 +273,94 @@ private fun ProfileCard(
     blockedReason: String?,
     onEnroll: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(kind.title, style = MaterialTheme.typography.titleSmall)
+    val tint = when {
+        stale -> Nova.textDim
+        enrolled -> Nova.ok
+        else -> Nova.textFaint
+    }
+    Panel(modifier, padding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconChip(if (kind.mic == MicKind.HEADSET) NovaIcons.Headphones else NovaIcons.Phone)
+            Spacer(Modifier.weight(1f))
+            if (kind.style == VoiceStyle.WHISPER) Icon(NovaIcons.Whisper, "Whisper", tint = Nova.textFaint, modifier = Modifier.size(18.dp))
+        }
+        Column {
+            Text(if (kind.mic == MicKind.HEADSET) "Earphones" else "Phone mic", style = MaterialTheme.typography.titleMedium, color = Nova.text)
+            Text(if (kind.style == VoiceStyle.WHISPER) "Whisper" else "Normal voice", style = MaterialTheme.typography.bodySmall, color = Nova.textDim)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StateDot(tint)
             Text(
                 when {
-                    stale -> "Needs re-enrolling (can't be read, or made by an older Eagle)."
-                    enrolled -> "Enrolled."
-                    else -> "Not enrolled."
+                    stale -> "Re-enroll needed"
+                    enrolled -> "Enrolled"
+                    else -> "Not enrolled"
                 },
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall, color = Nova.textDim,
             )
-            blockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !busy && blockedReason == null, onClick = onEnroll) { Text(if (enrolled) "Re-enroll" else "Enroll") }
-                if (enrolled) OutlinedButton(enabled = !busy, onClick = onDelete) { Text("Delete") }
-            }
         }
+        blockedReason?.let { Hint(it, Nova.textFaint) }
+        NovaButton(
+            if (enrolled) "Re-enroll" else "Enroll", onEnroll, Modifier.fillMaxWidth(),
+            tone = Tone.Tonal, enabled = !busy && blockedReason == null,
+        )
+        if (enrolled) NovaButton("Delete", onDelete, Modifier.fillMaxWidth(), tone = Tone.Ghost, enabled = !busy)
     }
 }
 
 @Composable
 private fun TestResultView(result: VoiceCheck.TestOutcome, rejectBelow: Float) {
     when (result) {
-        is VoiceCheck.TestOutcome.Failed -> Text(result.message, color = MaterialTheme.colorScheme.error)
-        is VoiceCheck.TestOutcome.Done -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            result.perProfile.forEach { (kind, score) ->
-                Text("${kind.title}: ${score?.let { "%.2f".format(it) } ?: "not enough voice"}")
-            }
+        is VoiceCheck.TestOutcome.Failed -> Text(result.message, color = Nova.danger, style = MaterialTheme.typography.bodyMedium)
+        is VoiceCheck.TestOutcome.Done -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.enter(0)) {
+            result.perProfile.forEach { (kind, score) -> ScoreBar(kind.title, score, rejectBelow) }
             val c = result.check
-            Text(
-                when {
-                    !c.accepted -> "Would be ignored (below ${"%.2f".format(rejectBelow)})."
-                    !c.scored -> "Not enough voice to check: simple actions only."
-                    else -> "Accepted, confidence ${"%.2f".format(c.confidence)}" +
-                        if (c.confidence < ActionPolicy.LOW_CONFIDENCE) " (simple actions only)." else "."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            val (text, color) = when {
+                !c.accepted -> "Would be ignored (below ${"%.2f".format(rejectBelow)})" to Nova.danger
+                !c.scored -> "Not enough voice to check, simple actions only" to Nova.textFaint
+                else -> ("Accepted, confidence ${"%.2f".format(c.confidence)}" +
+                    if (c.confidence < ActionPolicy.LOW_CONFIDENCE) " (simple actions only)" else "") to Nova.ok
+            }
+            StatusPill(text, color)
+        }
+    }
+}
+
+/** Score against one voiceprint, with the reject threshold marked on the track. */
+@Composable
+private fun ScoreBar(label: String, score: Float?, rejectBelow: Float) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Nova.textDim, modifier = Modifier.weight(1f))
+            Text(score?.let { "%.2f".format(it) } ?: "not enough voice", style = MaterialTheme.typography.labelSmall,
+                color = if (score == null) Nova.textFaint else if (score < rejectBelow) Nova.danger else Nova.text)
+        }
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+            val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+            drawRoundRect(Nova.lit, cornerRadius = r)
+            score?.let {
+                drawRoundRect(
+                    if (it < rejectBelow) Nova.danger else Nova.textDim,
+                    size = androidx.compose.ui.geometry.Size(size.width * it.coerceIn(0f, 1f), size.height), cornerRadius = r,
+                )
+            }
+            val x = size.width * rejectBelow
+            drawLine(Nova.accent, androidx.compose.ui.geometry.Offset(x, -2f), androidx.compose.ui.geometry.Offset(x, size.height + 2f), 2f)
         }
     }
 }
 
 @Composable
 private fun Notice(text: String, action: String, onAction: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text, style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onAction) { Text(action) }
-        }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.raised)
+            .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Nova.text)
+        NovaButton(action, onAction, tone = Tone.Tonal)
     }
 }
 

@@ -10,17 +10,15 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -57,94 +55,133 @@ fun SetupScreen(graph: AppGraph) {
     }
     @Suppress("UNUSED_EXPRESSION") refresh // recompose on resume / result
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Setup", style = MaterialTheme.typography.headlineSmall)
+    val nm = context.getSystemService(NotificationManager::class.java)
+    val power = context.getSystemService(PowerManager::class.java)
+    val enrolled by graph.voiceCheck.enrolled.collectAsState()
+    val handler = remember(refresh) { voiceCommandHandler(context) }
+    val notifAccess = remember(refresh) { graph.phoneNotifications.isGranted() }
+    val permOk = permissions.map { granted(context, it) }
+    val checks = permOk + listOf(
+        nm.canUseFullScreenIntent(),
+        Settings.canDrawOverlays(context),
+        power.isIgnoringBatteryOptimizations(context.packageName),
+        enrolled.isNotEmpty(),
+        handler == context.packageName,
+        notifAccess,
+    )
+    val done = checks.count { it }
 
-        Text("1. Permissions", style = MaterialTheme.typography.titleMedium)
-        Status("Microphone (wake word, speech)", granted(context, Manifest.permission.RECORD_AUDIO))
-        Status("Notifications (status, inline reply)", granted(context, Manifest.permission.POST_NOTIFICATIONS))
-        Status("Contacts (fixes misheard names)", granted(context, Manifest.permission.READ_CONTACTS))
-        Status("Nearby devices (Bluetooth headset mic)", granted(context, Manifest.permission.BLUETOOTH_CONNECT))
-        Status("Phone calls (Nova dials after you say yes)", granted(context, Manifest.permission.CALL_PHONE))
-        Status("SMS (Nova sends texts after you say yes)", granted(context, Manifest.permission.SEND_SMS))
-        Button(onClick = { request.launch(permissions) }) { Text("Grant permissions") }
-
-        HorizontalDivider()
-        Text("2. Opening apps from the background", style = MaterialTheme.typography.titleMedium)
-        Text("Android blocks apps in the background from opening other apps. These two permissions let Nova open Maps when the screen is off, locked, or another app is open.",
-            style = MaterialTheme.typography.bodySmall)
-        val nm = context.getSystemService(NotificationManager::class.java)
-        Status("Full-screen notifications (screen off / locked)", nm.canUseFullScreenIntent())
-        OutlinedButton(onClick = {
-            open(context, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
-        }) { Text("Allow full-screen notifications") }
-        Status("Display over other apps (phone unlocked, other app open)", Settings.canDrawOverlays(context))
-        OutlinedButton(onClick = {
-            open(context, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-        }) { Text("Allow display over other apps") }
-
-        HorizontalDivider()
-        Text("3. Keep Nova alive (OnePlus / OxygenOS)", style = MaterialTheme.typography.titleMedium)
-        val power = context.getSystemService(PowerManager::class.java)
-        Status("Battery optimization off", power.isIgnoringBatteryOptimizations(context.packageName))
-        OutlinedButton(onClick = {
-            @Suppress("BatteryLife")
-            open(context, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
-        }) { Text("Turn off battery optimization") }
-        Text(
-            "Then in Nova's App info (button below):\n" +
-                "• Battery → choose \"Unrestricted\" (OxygenOS may call it \"Don't optimize\"), and turn on \"Allow background activity\".\n" +
-                "• Turn on \"Auto launch\" / \"Allow auto-launch\" if your OxygenOS build shows it (Settings → Apps → Auto launch).\n" +
-                "• Open Recents, long-press Nova's card (or pull it down) and choose \"Lock\" so swiping all apps away doesn't kill it.\n" +
-                "• If \"Hey Google\" / Gemini voice match is on, it can take the mic away from Nova. Turn it off if Nova stops hearing you.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        OutlinedButton(onClick = {
-            open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-        }) { Text("Open Nova's App info") }
-
-        HorizontalDivider()
-        Text("4. Keys", style = MaterialTheme.typography.titleMedium)
-        Text("Paste your Claude API key and Picovoice AccessKey on the Settings tab, then tap Start listening.",
-            style = MaterialTheme.typography.bodySmall)
-
-        HorizontalDivider()
-        Text("5. Your voice", style = MaterialTheme.typography.titleMedium)
-        val enrolled by graph.voiceCheck.enrolled.collectAsState()
-        Status("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty())
-        Text("On the Voice tab, record your voice on the phone mic and on your earphones, in your normal voice and in a whisper. " +
-            "After that Nova ignores other voices.", style = MaterialTheme.typography.bodySmall)
-
-        HorizontalDivider()
-        Text("6. Earbud button (silent trigger)", style = MaterialTheme.typography.titleMedium)
-        val handler = remember(refresh) { voiceCommandHandler(context) }
-        Status("Earbud long-press opens Nova", handler == context.packageName)
-        Text(
-            "Long-pressing the button on Bluetooth earbuds (or a wired headset) asks the phone to \"start voice " +
-                "recognition\". Point that at Nova and it listens without the wake word, quietly. Tap below and pick " +
-                "Nova, then \"Always\". If Google or Gemini answers instead, it is set as the default for this: open " +
-                "its App info → Open by default → clear defaults (or set Digital assistant app to None), then try again. " +
-                "Listening must be on (Settings tab), and the Whisper model on the Voice tab makes whispered commands work best.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text("Now handled by: ${handler ?: "nobody yet (the phone will ask)"}", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { open(context, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
-            Text("Choose Nova for the button")
+    ScreenColumn(
+        title = "Setup",
+        subtitle = if (done == checks.size) "Everything is set. Nova can hear you, act for you and stay alive in the background."
+        else "Work through these once. Each step says why Nova needs it.",
+        trailing = {
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                ProgressRing(done.toFloat() / checks.size, if (done == checks.size) Nova.ok else Nova.accent, Modifier.size(56.dp), 4.dp)
+                Text("$done/${checks.size}", style = MaterialTheme.typography.labelSmall, color = Nova.text)
+            }
+        },
+    ) {
+        Step(1, "Permissions", NovaIcons.Mic, permOk.all { it }) {
+            CheckRow("Microphone", permOk[0], "Wake word and speech")
+            CheckRow("Notifications", permOk[1], "Status and inline reply")
+            CheckRow("Contacts", permOk[2], "Fixes misheard names")
+            CheckRow("Nearby devices", permOk[3], "Bluetooth headset mic")
+            CheckRow("Phone calls", permOk[4], "Nova dials after you say yes")
+            CheckRow("SMS", permOk[5], "Nova sends texts after you say yes")
+            if (!permOk.all { it }) NovaButton("Grant permissions", { request.launch(permissions) }, icon = NovaIcons.Check)
         }
 
-        HorizontalDivider()
-        Text("7. Reading notifications", style = MaterialTheme.typography.titleMedium)
-        Status("Notification access", remember(refresh) { graph.phoneNotifications.isGranted() })
-        Text(
-            "Lets Nova read your notifications when you ask (\"read my WhatsApp messages\"). Nova only looks when " +
-                "asked, hides OTPs, codes and phone numbers, and sends the text to Claude to summarise. On the phone speaker it " +
-                "asks first. Android may show a warning: this access can read all notifications. If the switch is greyed " +
-                "out (Nova installed from a file), open Nova's App info → ⋮ → Allow restricted settings, then try again.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        OutlinedButton(onClick = { open(context, graph.phoneNotifications.settingsIntent()) }) {
-            Text("Allow notification access")
+        Step(2, "Open apps from the background", NovaIcons.Layers, checks[6] && checks[7]) {
+            Hint("Android blocks apps in the background from opening other apps. These two permissions let Nova open Maps when the screen is off, locked, or another app is open.")
+            CheckRow("Full-screen notifications", checks[6], "Screen off or locked")
+            if (!checks[6]) NovaButton("Allow full-screen notifications", {
+                open(context, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+            }, tone = Tone.Tonal)
+            CheckRow("Display over other apps", checks[7], "Phone unlocked, other app open")
+            if (!checks[7]) NovaButton("Allow display over other apps", {
+                open(context, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+            }, tone = Tone.Tonal)
         }
+
+        Step(3, "Keep Nova alive", NovaIcons.Battery, checks[8]) {
+            Eyebrow("OnePlus / OxygenOS")
+            CheckRow("Battery optimization off", checks[8])
+            if (!checks[8]) NovaButton("Turn off battery optimization", {
+                @Suppress("BatteryLife")
+                open(context, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
+            }, tone = Tone.Tonal)
+            Hint("Then in Nova's App info:")
+            Bullet("Battery → \"Unrestricted\" (OxygenOS may say \"Don't optimize\"), and turn on \"Allow background activity\".")
+            Bullet("Turn on \"Auto launch\" if your OxygenOS build shows it (Settings → Apps → Auto launch).")
+            Bullet("In Recents, long-press Nova's card and choose \"Lock\" so clearing apps doesn't kill it.")
+            Bullet("If \"Hey Google\" / Gemini voice match is on, it can take the mic away. Turn it off if Nova stops hearing you.")
+            NovaButton("Open Nova's App info", {
+                open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+            }, tone = Tone.Ghost, icon = NovaIcons.Arrow)
+        }
+
+        Step(4, "Keys", NovaIcons.Key, null) {
+            Hint("Paste your Claude API key and Picovoice AccessKey on the Settings tab, then tap Start listening.")
+        }
+
+        Step(5, "Your voice", NovaIcons.Voice, enrolled.isNotEmpty()) {
+            CheckRow("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty())
+            Hint("On the Voice tab, record your voice on the phone mic and on your earphones, in your normal voice and in a whisper. After that Nova ignores other voices.")
+        }
+
+        Step(6, "Earbud button", NovaIcons.Headphones, checks[10]) {
+            CheckRow("Earbud long-press opens Nova", checks[10], "Now handled by: ${handler ?: "nobody yet (the phone will ask)"}")
+            Hint(
+                "Long-pressing the button on Bluetooth earbuds (or a wired headset) asks the phone to \"start voice " +
+                    "recognition\". Point that at Nova and it listens without the wake word, quietly. Tap below and pick " +
+                    "Nova, then \"Always\". If Google or Gemini answers instead, it is set as the default for this: open " +
+                    "its App info → Open by default → clear defaults (or set Digital assistant app to None), then try again. " +
+                    "Listening must be on (Settings tab), and the Whisper model on the Voice tab makes whispered commands work best.",
+            )
+            NovaButton("Choose Nova for the button", {
+                open(context, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }, tone = Tone.Tonal)
+        }
+
+        Step(7, "Reading notifications", NovaIcons.Bell, notifAccess) {
+            CheckRow("Notification access", notifAccess)
+            Hint(
+                "Lets Nova read your notifications when you ask (\"read my WhatsApp messages\"). Nova only looks when " +
+                    "asked, hides OTPs, codes and phone numbers, and sends the text to Claude to summarise. On the phone speaker it " +
+                    "asks first. Android may show a warning: this access can read all notifications. If the switch is greyed " +
+                    "out (Nova installed from a file), open Nova's App info → ⋮ → Allow restricted settings, then try again.",
+            )
+            if (!notifAccess) NovaButton("Allow notification access", { open(context, graph.phoneNotifications.settingsIntent()) }, tone = Tone.Tonal)
+        }
+    }
+}
+
+/** One numbered setup step. [ok] = null means there is nothing Nova can check. */
+@Composable
+private fun Step(n: Int, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, ok: Boolean?, content: @Composable () -> Unit) {
+    Panel(Modifier.enter(n)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconChip(icon)
+            Column(Modifier.weight(1f)) {
+                Eyebrow("Step $n")
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Nova.text)
+            }
+            when (ok) {
+                true -> StatusPill("Done", Nova.ok)
+                false -> StatusPill("To do", Nova.textFaint)
+                null -> Unit
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+private fun Bullet(text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.padding(top = 8.dp).size(4.dp).background(Nova.textFaint, CircleShape))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = Nova.textDim)
     }
 }
 
@@ -155,14 +192,6 @@ private fun voiceCommandHandler(context: Context): String? {
     val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName }.toSet()
     // With no default, resolveActivity returns the chooser, which isn't one of the handlers.
     return pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeIf { it in handlers }
-}
-
-@Composable
-private fun Status(label: String, ok: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (ok) "✅" else "⬜", Modifier.padding(end = 8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-    }
 }
 
 private fun granted(context: Context, permission: String) =
