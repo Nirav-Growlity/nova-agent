@@ -1,0 +1,93 @@
+package com.nova.agent.settings
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+enum class ModeOverride { AUTO, EARPHONE, PHONE }
+
+/** Which mic hears the wake word while in Earphone mode with a Bluetooth headset. */
+enum class EarphoneWakeMic { HEADSET, PHONE }
+
+/** How SpeechRecognizer gets its audio. */
+enum class RecognizerAudio { DIRECT, SHARED }
+
+data class NovaSettings(
+    val modeOverride: ModeOverride = ModeOverride.AUTO,
+    val earphoneSensitivity: Float = 0.6f,
+    val phoneSensitivity: Float = 0.5f,
+    val earphoneWakeMic: EarphoneWakeMic = EarphoneWakeMic.HEADSET,
+    val recognizerAudio: RecognizerAudio = RecognizerAudio.DIRECT,
+    val speakTextRepliesInEarphone: Boolean = true,
+    val speakTextRepliesInPhone: Boolean = false,
+    val phoneTtsVolume: Float = 0.6f,
+    /** One place per line: "Home = 12 MG Road, Bengaluru". */
+    val savedPlaces: String = "",
+    /** Wake word on/off as the user last left it (notification Stop / Settings Start). */
+    val listeningEnabled: Boolean = true,
+)
+
+private val Context.settingsDataStore by preferencesDataStore(name = "settings")
+
+class SettingsRepository(private val context: Context, scope: CoroutineScope) {
+
+    val settings: StateFlow<NovaSettings> = context.settingsDataStore.data
+        .map(::toSettings)
+        .stateIn(scope, SharingStarted.Eagerly, NovaSettings())
+
+    val current: NovaSettings get() = settings.value
+
+    suspend fun update(transform: (NovaSettings) -> NovaSettings) {
+        context.settingsDataStore.edit { prefs ->
+            val next = transform(toSettings(prefs))
+            prefs[MODE] = next.modeOverride.name
+            prefs[EAR_SENS] = next.earphoneSensitivity
+            prefs[PHONE_SENS] = next.phoneSensitivity
+            prefs[EAR_WAKE_MIC] = next.earphoneWakeMic.name
+            prefs[RECOGNIZER_AUDIO] = next.recognizerAudio.name
+            prefs[SPEAK_EAR] = next.speakTextRepliesInEarphone
+            prefs[SPEAK_PHONE] = next.speakTextRepliesInPhone
+            prefs[PHONE_VOLUME] = next.phoneTtsVolume
+            prefs[PLACES] = next.savedPlaces
+            prefs[LISTENING] = next.listeningEnabled
+        }
+    }
+
+    private fun toSettings(p: Preferences) = NovaSettings(
+        modeOverride = enumOr(p[MODE], ModeOverride.AUTO),
+        earphoneSensitivity = p[EAR_SENS] ?: 0.6f,
+        phoneSensitivity = p[PHONE_SENS] ?: 0.5f,
+        earphoneWakeMic = enumOr(p[EAR_WAKE_MIC], EarphoneWakeMic.HEADSET),
+        recognizerAudio = enumOr(p[RECOGNIZER_AUDIO], RecognizerAudio.DIRECT),
+        speakTextRepliesInEarphone = p[SPEAK_EAR] ?: true,
+        speakTextRepliesInPhone = p[SPEAK_PHONE] ?: false,
+        phoneTtsVolume = p[PHONE_VOLUME] ?: 0.6f,
+        savedPlaces = p[PLACES] ?: "",
+        listeningEnabled = p[LISTENING] ?: true,
+    )
+
+    private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
+        name?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: default
+
+    private companion object {
+        val MODE = stringPreferencesKey("mode_override")
+        val EAR_SENS = floatPreferencesKey("earphone_sensitivity")
+        val PHONE_SENS = floatPreferencesKey("phone_sensitivity")
+        val EAR_WAKE_MIC = stringPreferencesKey("earphone_wake_mic")
+        val RECOGNIZER_AUDIO = stringPreferencesKey("recognizer_audio")
+        val SPEAK_EAR = booleanPreferencesKey("speak_text_earphone")
+        val SPEAK_PHONE = booleanPreferencesKey("speak_text_phone")
+        val PHONE_VOLUME = floatPreferencesKey("phone_tts_volume")
+        val PLACES = stringPreferencesKey("saved_places")
+        val LISTENING = booleanPreferencesKey("listening_enabled")
+    }
+}

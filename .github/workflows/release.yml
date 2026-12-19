@@ -1,0 +1,70 @@
+name: Release
+
+# Builds the APK, runs the unit tests (ActionPolicy, payment denylist, …) and publishes a
+# GitHub Release with the APK attached. Runs on a pushed v* tag, or manually from the Actions tab.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.0 build-tools;36.0.0 platform-tools"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="nova-${TAG}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          notes="Nova ${TAG}: Milestone 1 (voice + text agent; navigation and open-app tools).
+
+          Debug-signed APK built by CI. It uses the built-in \"Jarvis\" wake word because custom
+          .ppn files aren't committed. Paste your Claude API key and Picovoice AccessKey in
+          Settings after installing. See the README for setup and the on-device test plan."
+          gh release create "$TAG" "$apk" "$apk.sha256" \
+            --title "Nova ${TAG}" \
+            --notes "$notes" \
+            --target "${{ github.sha }}"

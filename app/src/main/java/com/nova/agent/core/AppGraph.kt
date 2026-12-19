@@ -1,0 +1,85 @@
+package com.nova.agent.core
+
+import android.content.Context
+import com.nova.agent.agent.ClaudeAgent
+import com.nova.agent.apps.InstalledApps
+import com.nova.agent.audio.AudioFocusController
+import com.nova.agent.audio.AudioModeManager
+import com.nova.agent.audio.MicRouter
+import com.nova.agent.context.ContactsSource
+import com.nova.agent.context.PlacesSource
+import com.nova.agent.exec.ActionExecutor
+import com.nova.agent.exec.ActivityLauncher
+import com.nova.agent.pipeline.NovaPipeline
+import com.nova.agent.policy.ActionPolicy
+import com.nova.agent.security.SecretStore
+import com.nova.agent.service.NovaNotifications
+import com.nova.agent.settings.SettingsRepository
+import com.nova.agent.tools.AskUserTool
+import com.nova.agent.tools.OpenAppTool
+import com.nova.agent.tools.StartNavigationTool
+import com.nova.agent.tools.ToolRegistry
+import com.nova.agent.voice.speaker.PassThroughSpeakerVerifier
+import com.nova.agent.voice.stt.AndroidSpeechToText
+import com.nova.agent.voice.tts.TtsSpeaker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
+ * the pipeline is app-scoped so text channels work even when the voice service is off.
+ * Later milestones swap implementations here: Eagle for the verifier (M2), Whisper STT (M3).
+ */
+class AppGraph(context: Context) {
+    private val app = context.applicationContext
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val log = EventLog()
+    val conversation = ConversationStore()
+    val secrets = SecretStore(app)
+    val settings = SettingsRepository(app, scope)
+    val lockState = LockState(app)
+    val notifications = NovaNotifications(app)
+
+    val audioModes = AudioModeManager(app, settings, scope, log)
+    val micRouter = MicRouter(app, log)
+    val audioFocus = AudioFocusController(app)
+    val tts = TtsSpeaker(app, audioFocus, log)
+
+    val installedApps = InstalledApps(app)
+    val contacts = ContactsSource(app)
+    val places = PlacesSource(settings)
+
+    val policy = ActionPolicy()
+    val launcher = ActivityLauncher(app, lockState, notifications, log)
+    val tools = ToolRegistry(
+        listOf(
+            StartNavigationTool(app, launcher),
+            OpenAppTool(installedApps, launcher),
+            AskUserTool(),
+        )
+    )
+    val executor = ActionExecutor(tools, policy, lockState, log, conversation)
+    val agent = ClaudeAgent(secrets, tools, executor, log)
+
+    val pipeline = NovaPipeline(
+        context = app,
+        scope = scope,
+        settings = settings,
+        secrets = secrets,
+        audioModes = audioModes,
+        micRouter = micRouter,
+        focus = audioFocus,
+        verifier = PassThroughSpeakerVerifier(),
+        stt = AndroidSpeechToText(app, log),
+        tts = tts,
+        agent = agent,
+        apps = installedApps,
+        contacts = contacts,
+        places = places,
+        lockState = lockState,
+        conversation = conversation,
+        log = log,
+    )
+}

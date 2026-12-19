@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+build/
+/local.properties
+/.idea/
+*.iml
+.DS_Store
+/captures
+.externalNativeBuild
+.cxx
+# Never commit wake-word or key material by accident
+*.jks
+*.keystore
+# Picovoice .ppn files are licensed to your Picovoice account; add your own locally
+app/src/main/assets/keywords/*.ppn

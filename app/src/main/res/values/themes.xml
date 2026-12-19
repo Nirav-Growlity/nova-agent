@@ -1,0 +1,24 @@
+<resources>
+    <style name="Theme.Nova" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Floating sheets: see-through, no animation flash -->
+    <style name="Theme.Nova.Translucent" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Trampoline: opaque on purpose. A translucent window doesn't occlude the keyguard, so
+         requestDismissKeyguard / showWhenLocked would not bring it over the lock screen. -->
+    <style name="Theme.Nova.Trampoline" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+    </style>
+</resources>
