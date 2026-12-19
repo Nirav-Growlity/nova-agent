@@ -1,6 +1,7 @@
 package com.nova.agent.agent
 
 import com.nova.agent.audio.AudioMode
+import com.nova.agent.context.Correction
 import com.nova.agent.context.SavedPlace
 import com.nova.agent.core.InputChannel
 import com.nova.agent.voice.stt.Hypothesis
@@ -8,6 +9,12 @@ import com.nova.agent.voice.stt.Hypothesis
 sealed class UserInput {
     data class Speech(val hypotheses: List<Hypothesis>) : UserInput()
     data class Typed(val text: String, val shared: String? = null) : UserInput()
+
+    /** The user's own words, for AgentSession (every speech alternative counts). */
+    fun words(): List<String> = when (this) {
+        is Speech -> hypotheses.map { it.text }
+        is Typed -> listOf(text)
+    }
 
     /** What the chat screen shows. */
     fun display(): String = when (this) {
@@ -24,8 +31,12 @@ data class TurnContext(
     val whisper: Boolean,
     val speakerConfidence: Float,
     val repliesSpoken: Boolean,
+    /** Local time as the user would say it, e.g. "Sat 19 Dec 2026, 14:05". */
+    val localTime: String,
     val places: List<SavedPlace>,
     val contacts: List<String>,
+    /** Names learned from the user's corrections. */
+    val learned: List<Correction>,
     val apps: List<String>,
 )
 
@@ -41,11 +52,18 @@ object UserTurn {
         }
         appendLine("replies: ${if (ctx.repliesSpoken) "spoken aloud" else "shown as text"}")
         appendLine(
-            "personal_content_aloud: " +
-                if (ctx.audioMode == AudioMode.EARPHONE) "allowed (earphones)" else "ask first (phone speaker)"
+            "personal_content_aloud: " + when {
+                !ctx.repliesSpoken -> "not applicable (replies are shown as text)"
+                ctx.audioMode == AudioMode.EARPHONE -> "allowed (earphones)"
+                else -> "ask first (phone speaker)"
+            }
         )
+        appendLine("local_time: ${ctx.localTime}")
         appendLine("saved_places: " + ctx.places.joinToString("; ") { "${it.name} = ${it.address}" }.ifEmpty { "none" })
         appendLine("contacts: " + ctx.contacts.joinToString(", ").ifEmpty { "none available" })
+        if (ctx.learned.isNotEmpty()) {
+            appendLine("learned_names: " + ctx.learned.joinToString("; ") { "\"${it.heard}\" = ${it.meant}" })
+        }
         appendLine("installed_apps: " + ctx.apps.joinToString(", "))
         appendLine("</context>")
         when (input) {

@@ -14,6 +14,7 @@ import com.nova.agent.audio.AudioModeManager
 import com.nova.agent.audio.Earcon
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
+import com.nova.agent.context.CorrectionStore
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
@@ -69,6 +70,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * The single place that drives an interaction from trigger to reply, for every channel.
@@ -107,6 +111,7 @@ class NovaPipeline(
     private val apps: InstalledApps,
     private val contacts: ContactsSource,
     private val places: PlacesSource,
+    private val corrections: CorrectionStore,
     private val lockState: LockState,
     private val conversation: ConversationStore,
     private val log: EventLog,
@@ -466,6 +471,7 @@ class NovaPipeline(
         val whispered = heard.whispered || heard.speaker?.whisperProfile == true
         val check = if (whispered) heard.speaker?.forWhisper() else heard.speaker
         if (!trust.refine(check)) return false
+        trust.noteUtterance(check) // only after it's accepted: someone else's words check nothing
         if (whispered) enterWhisper(trust)
         return true
     }
@@ -688,12 +694,15 @@ class NovaPipeline(
             whisper = channel.isVoice && whispered(trust),
             speakerConfidence = trust.current.confidence,
             repliesSpoken = shouldSpeak(channel),
+            localTime = LOCAL_TIME.format(ZonedDateTime.now()),
             places = places.places(),
             contacts = contacts.names(CONTACTS_IN_CONTEXT),
+            learned = corrections.all.value,
             apps = apps.list().map { it.label },
         )
         val start = System.nanoTime()
-        val reply = agent.run(UserTurn.render(input, ctx), Host(channel, trust))
+        val untrusted = input is UserInput.Typed && input.shared != null
+        val reply = agent.run(UserTurn.render(input, ctx), input.words(), untrusted, Host(channel, trust))
         log.add(NovaEvent.Stage("agent total", (System.nanoTime() - start) / 1_000_000))
         return reply.text
     }
@@ -759,6 +768,7 @@ class NovaPipeline(
             deviceLocked = lockState.isDeviceLocked,
             speakerConfidence = trust.current.confidence,
             whisper = channel.isVoice && whispered(trust),
+            commandUnverified = channel.isVoice && (!verifier.isActive || !trust.commandChecked),
         )
 
         override suspend fun askUser(question: String): String? {
@@ -855,6 +865,7 @@ class NovaPipeline(
         private const val RECOGNIZER_SLACK_MS = 4_000L
         private const val TEXT_ANSWER_MS = 120_000L
         private const val CONTACTS_IN_CONTEXT = 200
+        private val LOCAL_TIME = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm", Locale.ENGLISH)
         private const val LOCK_WAIT_MS = 1_500L
         /** 20 s at 16 kHz: longer than the recognizer's max utterance. */
         private const val MAX_UTTERANCE_SAMPLES = 16_000 * 20

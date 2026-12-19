@@ -19,6 +19,10 @@ data class ActionRequest(
     /** Hint text, view id and label of an input field. */
     val fieldHints: List<String> = emptyList(),
     val isPasswordField: Boolean = false,
+    /** Brings personal content (notifications, messages) back to be spoken or shown. */
+    val readsPersonalContent: Boolean = false,
+    /** Saves a learned correction; this is the misheard text it learns from. */
+    val learnsFrom: String? = null,
 )
 
 /** Who is asking, and in what situation. */
@@ -29,6 +33,15 @@ data class PolicyContext(
     /** 0..1 from SpeakerVerifier. Text channels pass 1.0 (no voice to verify). */
     val speakerConfidence: Float,
     val whisper: Boolean = false,
+    /**
+     * The spoken command was never checked against the owner's voice (voice check off, or Direct
+     * recognizer mode, which checks only the wake word), so someone else could have spoken it.
+     */
+    val commandUnverified: Boolean = false,
+    /** Notification or app text has been shown to Claude in this session; it could carry instructions. */
+    val untrustedContentSeen: Boolean = false,
+    /** What the user actually said or typed this session (all speech alternatives). */
+    val userWords: List<String> = emptyList(),
 )
 
 sealed class PolicyDecision {
@@ -39,10 +52,18 @@ sealed class PolicyDecision {
     data class Confirm(
         /** Question naming exactly what will happen. */
         val prompt: String,
-        /** Phone mode: the phone must be unlocked before Nova may act. */
+        /** The phone must be unlocked before Nova may act (Phone mode, or an unchecked voice command). */
         val requireUnlock: Boolean,
         override val reason: String,
-    ) : PolicyDecision()
+        /** What Nova tells the user when [requireUnlock] stops it. */
+        val unlockHint: String = UNLOCK_HINT,
+    ) : PolicyDecision() {
+        companion object {
+            const val UNLOCK_HINT = "Unlock your phone and ask me again."
+            const val HANDS_FREE_HINT = "Unlock your phone and ask me again. For hands-free calls and messages, " +
+                "record your voice on the Voice tab and turn on Shared recognizer audio in Settings, so I can check it's you."
+        }
+    }
 
     data class Deny(
         /** What Nova tells the user. */

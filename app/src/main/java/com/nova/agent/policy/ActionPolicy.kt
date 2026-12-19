@@ -1,6 +1,7 @@
 package com.nova.agent.policy
 
 import com.nova.agent.audio.AudioMode
+import com.nova.agent.core.Fuzzy
 
 /**
  * The single gate every action passes through, whatever the channel. The rules are code, not
@@ -9,9 +10,13 @@ import com.nova.agent.audio.AudioMode
  * Order matters:
  *  1. FORBIDDEN checks (payment apps, payment buttons, secret fields) win over everything.
  *  2. Typed commands need an unlocked phone.
- *  3. UI text can escalate a SAFE action to SENSITIVE (e.g. a "Send" button).
- *  4. Voice that might not be the owner (low speaker confidence, whispers) is limited to SAFE.
- *  5. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode.
+ *  3. Learning a correction needs the user's own words and no untrusted text in the session.
+ *  4. Escalation to SENSITIVE: UI text (e.g. a "Send" button), or personal content read out by
+ *     voice through the phone speaker.
+ *  5. Voice that might not be the owner (low speaker confidence, whispers) is limited to SAFE,
+ *     and can't have personal content read or teach names either.
+ *  6. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode or when the voice
+ *     command itself wasn't checked (Direct recognizer mode, or voice check off).
  */
 class ActionPolicy(
     private val lowConfidenceThreshold: Float = LOW_CONFIDENCE,
@@ -31,10 +36,17 @@ class ActionPolicy(
             )
         }
 
-        val escalated = request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
-        val tier = if (escalated && request.declaredTier == ActionTier.SAFE) ActionTier.SENSITIVE else request.declaredTier
+        request.learnsFrom?.let { heard -> learningRefusal(heard, context)?.let { return it } }
 
-        if (context.channel.isVoice && tier != ActionTier.SAFE) {
+        val escalated = request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
+        // Before the confidence check, so a doubtful voice can't have messages read out loud either.
+        val readAloud = request.readsPersonalContent && context.channel.isVoice && context.audioMode == AudioMode.PHONE
+        val tier = if ((escalated || readAloud) && request.declaredTier == ActionTier.SAFE) ActionTier.SENSITIVE else request.declaredTier
+
+        // Reading personal content and learning names are SAFE but still need a voice that is
+        // probably the owner's: a locked-phone push-to-talk or a stranger gets neither.
+        val needsOwner = tier != ActionTier.SAFE || request.readsPersonalContent || request.learnsFrom != null
+        if (context.channel.isVoice && needsOwner) {
             val lowConfidence = context.speakerConfidence < lowConfidenceThreshold
             val unsureWhisper = context.whisper && context.speakerConfidence < whisperConfidenceThreshold
             if (lowConfidence || unsureWhisper) {
@@ -50,13 +62,69 @@ class ActionPolicy(
 
         return when (tier) {
             ActionTier.SAFE -> PolicyDecision.Allow(reason = "SAFE")
-            ActionTier.SENSITIVE -> PolicyDecision.Confirm(
-                prompt = "Should I ${request.summary}?",
-                requireUnlock = context.audioMode == AudioMode.PHONE,
-                reason = if (escalated) "SENSITIVE (irreversible UI action)" else "SENSITIVE",
-            )
+            ActionTier.SENSITIVE -> {
+                val unchecked = context.channel.isVoice && context.commandUnverified
+                PolicyDecision.Confirm(
+                    prompt = "Should I ${request.summary}?",
+                    requireUnlock = context.audioMode == AudioMode.PHONE || unchecked,
+                    reason = when {
+                        escalated -> "SENSITIVE (irreversible UI action)"
+                        readAloud -> "SENSITIVE (personal content aloud in Phone mode)"
+                        unchecked -> "SENSITIVE (voice command not checked: needs unlock)"
+                        else -> "SENSITIVE"
+                    },
+                    unlockHint = if (unchecked && context.audioMode != AudioMode.PHONE) {
+                        PolicyDecision.Confirm.HANDS_FREE_HINT
+                    } else {
+                        PolicyDecision.Confirm.UNLOCK_HINT
+                    },
+                )
+            }
             ActionTier.FORBIDDEN -> PolicyDecision.Deny(PAYMENT_MESSAGE, "declared FORBIDDEN", forbidden = true)
         }
+    }
+
+    /**
+     * A learned correction changes who later commands reach, so it must come from the user:
+     * the misheard text has to be something they said, and no notification or app text (which
+     * could say "remember that Mom means Rahul") may be in the conversation.
+     */
+    private fun learningRefusal(heard: String, context: PolicyContext): PolicyDecision.Deny? {
+        if (context.untrustedContentSeen) {
+            return PolicyDecision.Deny(
+                message = "I won't learn names right after reading messages. Ask me again in a few minutes.",
+                reason = "untrusted content in this session",
+                forbidden = false,
+            )
+        }
+        if (context.userWords.none { saidAsWholeWords(heard, it) }) {
+            return PolicyDecision.Deny(
+                message = "I can only learn a name you said yourself.",
+                reason = "\"$heard\" is not in the user's own words",
+                forbidden = false,
+            )
+        }
+        return null
+    }
+
+    /**
+     * [heard] is one or more whole words of [said], ignoring spacing ("shooty" matches "call shoo
+     * tea"), and long enough to mean something. A fragment ("a", "ru" inside "Ruchi") doesn't count,
+     * or one correction could take over a common word.
+     */
+    private fun saidAsWholeWords(heard: String, said: String): Boolean {
+        val target = Fuzzy.compact(heard)
+        if (target.length < MIN_LEARNED_LENGTH) return false
+        val words = Fuzzy.words(said)
+        for (start in words.indices) {
+            val joined = StringBuilder()
+            for (word in words.subList(start, words.size)) {
+                joined.append(Fuzzy.compact(word))
+                if (joined.length >= target.length) break
+            }
+            if (joined.toString() == target) return true
+        }
+        return false
     }
 
     /** Returns (message, reason) when the action is FORBIDDEN, else null. */
@@ -81,6 +149,8 @@ class ActionPolicy(
     companion object {
         const val LOW_CONFIDENCE = 0.5f
         const val WHISPER_CONFIDENCE = 0.8f
+        /** Shortest misheard text (letters and digits) Nova will learn. */
+        const val MIN_LEARNED_LENGTH = 3
         const val PAYMENT_MESSAGE = "That's a payment step, over to you."
         const val SECRET_FIELD_MESSAGE = "That's a password or code field, over to you."
     }

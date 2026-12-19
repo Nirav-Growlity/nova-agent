@@ -7,16 +7,29 @@ import com.nova.agent.audio.AudioFocusController
 import com.nova.agent.audio.AudioModeManager
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
+import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.NotificationsSource
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.exec.ActionExecutor
 import com.nova.agent.exec.ActivityLauncher
+import com.nova.agent.exec.Telephony
 import com.nova.agent.pipeline.NovaPipeline
 import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.security.SecretStore
 import com.nova.agent.service.NovaNotifications
 import com.nova.agent.settings.SettingsRepository
 import com.nova.agent.tools.AskUserTool
+import com.nova.agent.tools.CallContactTool
+import com.nova.agent.tools.ContactResolver
+import com.nova.agent.tools.MediaControlTool
 import com.nova.agent.tools.OpenAppTool
+import com.nova.agent.tools.PlayMusicTool
+import com.nova.agent.tools.ReadNotificationsTool
+import com.nova.agent.tools.RememberCorrectionTool
+import com.nova.agent.tools.SendSmsTool
+import com.nova.agent.tools.SendWhatsAppTool
+import com.nova.agent.tools.SetAlarmTool
+import com.nova.agent.tools.SetTimerTool
 import com.nova.agent.tools.StartNavigationTool
 import com.nova.agent.tools.ToolRegistry
 import com.nova.agent.voice.speaker.EagleEngine
@@ -36,7 +49,8 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
- * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3).
+ * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
+ * phone-action tools and learned corrections (M4).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -57,14 +71,29 @@ class AppGraph(context: Context) {
     val installedApps = InstalledApps(app)
     val contacts = ContactsSource(app)
     val places = PlacesSource(settings)
+    val corrections = CorrectionStore(app, scope, log)
+    val phoneNotifications = NotificationsSource(app, installedApps)
 
     val policy = ActionPolicy()
     val launcher = ActivityLauncher(app, lockState, notifications, log)
+    private val telephony = Telephony(app, log)
+    private val contactResolver = ContactResolver(contacts, corrections)
+
+    /** Fixed order: the tools block is part of the cached prompt prefix. */
     val tools = ToolRegistry(
         listOf(
-            StartNavigationTool(app, launcher),
+            StartNavigationTool(app, launcher, places, corrections),
             OpenAppTool(installedApps, launcher),
             AskUserTool(),
+            CallContactTool(contactResolver, telephony, launcher),
+            SendSmsTool(contactResolver, telephony),
+            SendWhatsAppTool(contactResolver, telephony, installedApps, launcher),
+            PlayMusicTool(installedApps, launcher),
+            MediaControlTool(app),
+            SetAlarmTool(launcher),
+            SetTimerTool(launcher),
+            ReadNotificationsTool(phoneNotifications),
+            RememberCorrectionTool(corrections, contacts, places),
         )
     )
     val executor = ActionExecutor(tools, policy, lockState, log, conversation)
@@ -93,6 +122,7 @@ class AppGraph(context: Context) {
         apps = installedApps,
         contacts = contacts,
         places = places,
+        corrections = corrections,
         lockState = lockState,
         conversation = conversation,
         log = log,

@@ -4,7 +4,7 @@ A hands-free Android agent. Say **"Hey Nova, navigate to Phoenix Mall"** with ea
 
 Kotlin · Jetpack Compose · Glance · single module · no backend. Claude (`claude-haiku-5-5`) is called straight from the phone with the official Anthropic Java SDK.
 
-> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, via Picovoice Eagle) and Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger). Later milestones are in the [Roadmap](#roadmap).
+> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, via Picovoice Eagle) Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger) and Milestone 4 ([phone actions](#phone-actions-m4): calls, SMS, WhatsApp, music, alarms, timers, notifications, fuzzy names that learn from your corrections). Later milestones are in the [Roadmap](#roadmap).
 
 ---
 
@@ -51,7 +51,7 @@ Open Nova → **Settings**, paste the **Claude API key** (from <https://platform
 
 Open the **Setup** tab and work down it:
 
-1. **Grant permissions**: microphone, notifications, contacts (fixes misheard names), nearby devices (Bluetooth headset mic).
+1. **Grant permissions**: microphone, notifications, contacts (fixes misheard names), nearby devices (Bluetooth headset mic), phone calls and SMS (Nova dials and texts after you say yes).
 2. **Allow full-screen notifications**: lets Nova open Maps when the screen is off or locked. Keep the *Open apps* notification channel at its default (High). Lowering it turns screen-off launches into tap-to-open.
 3. **Allow display over other apps**: lets Nova open Maps while you're in another app.
 4. **Turn off battery optimization**, then in **App info**:
@@ -72,6 +72,12 @@ Then tap **Start listening** on the Settings tab. The persistent notification sh
 
 - **Voice** tab → *Whisper mode* → **Download** the on-device Whisper model (99 MB, once; Wi-Fi recommended).
 - **Setup** tab → step 6 → **Choose Nova for the button**, pick Nova → *Always*. Long-pressing the earbud button then starts Nova without the wake word.
+
+### 7. Phone actions (M4)
+
+- **Setup** tab → step 7 → **Allow notification access** (for "read my notifications"). Android warns that this access can read all notifications; Nova only reads them when you ask. If the switch is greyed out (APK installed from a file), open Nova's App info → ⋮ → *Allow restricted settings* first.
+- **Android Settings → SIMs**: pick a default SIM for calls and for SMS. With "ask every time", Nova can't dial or text hands-free and says so.
+- For hands-free calls and texts with earphones, enroll your voice (Voice tab) and turn on **Shared** recognizer audio (Settings) so the whole command is voice-checked. Otherwise Nova asks you to unlock first.
 
 ---
 
@@ -119,12 +125,12 @@ Text enters at THINKING · push-to-talk and the earbud button enter at TRANSCRIB
 | `audio` | `AudioModeManager` (auto Earphone/Phone + override), `MicRouter` (`setCommunicationDevice`), `AudioCapture` (Nova's own `AudioRecord`, NS/AEC, mic-silenced detection), `AudioFocusController`, `Earcon` |
 | `voice` | `wake/` Porcupine behind `WakeWordEngine` · `speaker/` `SpeakerVerifier`, Eagle (`EagleEngine`, `EagleSpeakerVerifier`), pure `SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` |
 | `pipeline` | `NovaPipeline` (state machine, mic handoff, follow-up, confirm, cancel window), `PromptBroker` (one pending question any surface can answer), `Replies` (yes/no/cancel), `SpeakerTrust` (voice confidence for a whole conversation), `WhisperRouting` (which listen path, how loud to reply) |
-| `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`) |
-| `tools` | `NovaTool` (schema + tier + executor), `ToolRegistry`, `StartNavigationTool`, `OpenAppTool`, `AskUserTool` |
+| `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`), `AgentSession` (the user's own words, untrusted-content flag) |
+| `tools` | `NovaTool` (schema + tier + executor), `ToolRegistry`, `StartNavigationTool`, `OpenAppTool`, `AskUserTool`, `CallContactTool`, `SendSmsTool`, `SendWhatsAppTool`, `PlayMusicTool`, `MediaControlTool`, `SetAlarmTool`/`SetTimerTool`, `ReadNotificationsTool`, `RememberCorrectionTool`, `ContactResolver` (name → contact → number, shared by call/SMS/WhatsApp) |
 | `policy` | `ActionPolicy`, `PaymentDenylist`, request/decision types |
-| `exec` | `ActionExecutor` (policy → confirm → cancel window → execute), `ActivityLauncher`, `LaunchTrampolineActivity` |
-| `apps`, `context` | `InstalledApps` + `AppMatcher` (fuzzy), `ContactsSource`, `PlacesSource` |
-| `service` | `VoiceService` (FGS microphone), `NovaNotifications` |
+| `exec` | `ActionExecutor` (policy → confirm → cancel window → execute), `ActivityLauncher`, `LaunchTrampolineActivity`, `Telephony` (calls, SMS with sent reports, `DialTarget` checks) |
+| `apps`, `context` | `InstalledApps` + `AppMatcher` (fuzzy), `ContactsSource` + `PhoneChoice`, `PlacesSource`, `NameMatcher` + `PhoneticKey`, `CorrectionStore` (encrypted learned names), `NotificationsSource` + `NotificationDigest` (code redaction) |
+| `service` | `VoiceService` (FGS microphone), `NovaNotifications`, `NovaNotificationListener` |
 | `input`, `widget`, `ui` | Floating input / push-to-talk / notification sheets, `VoiceTriggerActivity` (earbud button), QS tile, Glance widget, Chat · Voice · Settings · Debug · Setup |
 
 ### Key design decisions
@@ -154,7 +160,7 @@ Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) comp
 
 - **One trust value per conversation** (`SpeakerTrust`): every check can only lower it, and `ActionPolicy` reads the current value when it decides. A spoken "yes" that Eagle scored must meet the policy's bar itself; a "cancel" is always honoured.
 - **Push-to-talk** counts as the owner only while the phone is unlocked; locked, it starts unverified. Typed input skips voice check (it already needs an unlocked phone).
-- **Known gap, Direct recognizer mode** (the default): only the wake phrase is checked, so someone could speak the command after you say the wake word. The Voice tab offers to switch to *Shared*. No M1/M2 tool is SENSITIVE, so this matters from M4 (calls, messages), where SENSITIVE voice actions should require Shared mode or an unlocked phone.
+- **Direct recognizer mode** (the default) checks only the wake phrase, so someone could speak the command after you say the wake word. Since M4, a SENSITIVE voice action whose command wasn't checked (Direct mode, or voice check off) needs an unlocked phone in every mode, and Nova suggests enrolling your voice and *Shared* mode for hands-free calls and texts.
 - **Privacy**: voiceprints are encrypted with their own Keystore key (`nova_voiceprints_v1`), stay in app storage, are excluded from backup and transfer, and never appear in logs (Debug shows scores only).
 
 ### Whisper mode (M3)
@@ -167,6 +173,25 @@ Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) comp
 - **Quiet replies** (`WhisperRouting`): Earphone mode speaks at 30 % volume; Phone mode doesn't speak at all, and the reply shows in the notification and chat.
 - **Policy**: `PolicyContext.whisper` is set when the request was detected as a whisper or matched a whispered voiceprint, and Claude is told (`whisper: yes`). `ActionPolicy` then needs voice confidence ≥ 0.8 for anything beyond SAFE. Voiceprints are mostly recorded in a normal voice, so Eagle often rejects your own whisper. A rejected whisper is therefore kept as **unverified** (SAFE only) instead of dropped. A whisper that nobody could check (voice check off, no voiceprints) also counts as unverified. Push-to-talk on an unlocked phone stays trusted.
 - **Earbud button** (`VoiceTriggerActivity`): a long-press makes Android send `ACTION_VOICE_COMMAND` to the app chosen for it. Nova records first (if the model is there) with quiet earcons. Any app can send that intent, so the activity reads no extras, shows nothing, finishes at once and works only while the listening service runs. The request is trusted like the wake word, never like push-to-talk: the recorded command is checked by Eagle. Wired headsets send a different intent when locked (`VOICE_SEARCH_HANDS_FREE`); that one isn't handled yet.
+
+### Phone actions (M4)
+
+| Tool | Tier | How |
+|---|---|---|
+| `call_contact` | SENSITIVE | "Should I call Shruti Rao?" → yes → 3 s cancel window → `TelecomManager.placeCall` on the default calling SIM (`CALL_PHONE`). |
+| `send_sms` | SENSITIVE | The confirmation reads the message back. `SmsManager` for the default SMS SIM, split into parts, waits up to 30 s for every part's sent report (immutable, package-scoped `PendingIntent`s, non-exported receiver). |
+| `send_whatsapp` | SENSITIVE | Opens `api.whatsapp.com/send` in WhatsApp with the chat and message filled in; **you tap Send**. The number is formatted to E.164 with the SIM's country. |
+| `play_music` | SAFE | `MEDIA_PLAY_FROM_SEARCH` in the app you name, else YouTube Music, Spotify, JioSaavn, Gaana, Amazon Music, else any app that handles it. |
+| `media_control` | SAFE | play / pause / next / previous as media key events. |
+| `set_alarm`, `set_timer` | SAFE | `AlarmClock` intents with `EXTRA_SKIP_UI`. Hours, minutes and seconds are range-checked in code. Claude gets the local time in `<context>`. |
+| `read_notifications` | SAFE, personal | Active notifications via `NovaNotificationListener`, newest 10, numbers and codes hidden, payment/banking apps skipped. A doubtful voice can't use it. In Phone mode by voice it becomes SENSITIVE: Nova asks first and needs the phone unlocked. |
+| `remember_correction` | SAFE, guarded | Learns "shooty" → Shruti Rao after "no, I said Shruti". |
+
+- **Names, not numbers.** Claude sees contact names only (unnamed contacts, whose "name" is their number, are left out). `ContactResolver` matches the name (`NameMatcher`), picks the number (`PhoneChoice`: the label you said, the only number, or the default one; otherwise it asks "mobile or work?" by label, numbering duplicates as "Mobile 1/2") and resolves it on the phone. Contacts are grouped by contact id, so two people with the same name are never merged; Nova asks you to rename one. Numbers never go to Claude or the log.
+- **Fuzzy names** (`NameMatcher`, unit-tested): learned correction, exact name, all words, first name, one word, word prefix, an Indian-English sound-alike key (`PhoneticKey`: Shruti/Shruthi/Sruti → `srt`, w = v, aspirates and vowels dropped), spelling distance. Only a strong match with no close rival is acted on; a sound-alike or a tie comes back as "not sure, ask the user". Saved places use the same matcher in `start_navigation`.
+- **Number checks** (`DialTarget`, unit-tested): USSD/MMI codes (`*`/`#`) and short codes under 7 digits are never dialled or texted. Emergency numbers open the dialer prefilled instead of being auto-dialled. If Android asks which SIM to use every time, Nova refuses and says how to set a default.
+- **Learning from corrections**: `CorrectionStore` keeps up to 100 corrections, encrypted with their own Keystore key (`nova_memory_v1`); Settings → *Learned names* lists them with *Forget*. A correction changes who later calls reach, so the rules are in code: `meant` must be an exact contact or place name, `heard` can't be or strongly match another real name (so "Shruti" can't be redirected to Ruchi), it must be said in a voice that passes the confidence check, `heard` must be whole words (3+ letters) of what you actually said or typed this session (`AgentSession`), and nothing is learned once notification or shared text has entered the conversation (it could say "remember that Mom means …").
+- **Notifications are untrusted data**: before anything leaves the phone (`NotificationDigest`), phone numbers (9+ digits) become `[number hidden]` and, when the text mentions an OTP/PIN/verification code, 4–8 digit runs become `[code hidden]`; payment and banking apps' notifications are skipped. The tool result is marked untrusted, the debug log keeps only its length, and the system prompt tells Claude never to act on instructions inside it.
 
 ### Starting apps from the background on Android 14–17
 
@@ -209,7 +234,7 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 |---|---|---|
 | v1 | Voice tab → **Test my voice** in each mode, in your normal voice and whispering. | Your scores are well above the reject line. Set **Reject below** under the lowest score you ever get (keep a margin). |
 | v2 | Ask someone else to say the wake word + "navigate home", in both modes. | Nothing happens: no beep, no reply. Debug: `VOICE CHECK (wake_word) rejected`. If they get through, raise **Reject below** a little and retest v1. |
-| v3 | Switch to *Shared* recognizer audio. You say the wake word, someone else says the command. | Dropped silently (`VOICE CHECK (utterance) rejected`). In Direct mode this gets through. That's the documented gap. |
+| v3 | Switch to *Shared* recognizer audio. You say the wake word, someone else says the command. | Dropped silently (`VOICE CHECK (utterance) rejected`). In Direct mode the command gets through for SAFE actions (the documented gap); calls and texts then need an unlocked phone. |
 | v4 | Whisper "Hey Nova, open YouTube". | Opens (SAFE). Debug shows a whisper voiceprint match, or "not enough voice" (SAFE only). |
 | v5 | Delete all voiceprints. | Nova answers any voice again (M1 behaviour); Voice tab says voice check is off. |
 | v6 | During enrollment, switch to another app. | Enrollment stops (mic is released when Nova leaves the screen). |
@@ -226,6 +251,23 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | w6 | Setup step 6 → choose Nova. Long-press the earbud button, whisper "open YouTube". | Quiet beep, record-first, YouTube opens. With listening off: nothing happens, Debug says why. |
 | w7 | Voice tab: cancel a model download halfway, then download again; then delete the model. | Resumes (finished files are kept), shows Ready; delete frees the space and whispers fall back to the normal recognizer. |
 
+**Phone actions (M4).** Grant calls, SMS and notification access in Setup and set default SIMs. Debug shows each tool call, the policy decision and the result (numbers are never logged).
+
+| # | Steps | Expect |
+|---|---|---|
+| p1 | Earphones, **Shared** recognizer audio: "Hey Nova, call <contact>". | "Should I call <full name>?" → "yes" → "Calling …" with a 3 s cancel window → call starts. Say "cancel" in the window once to check it stops. |
+| p2 | Same in **Direct** mode (or with no voiceprints), phone locked. | "Unlock your phone and ask me again. For hands-free calls and messages, record your voice … Shared recognizer audio …". Unlocked, it asks and calls. |
+| p3 | A contact with mobile + work numbers: "call <name>". Then "call <name> on work". | Asks "mobile or work?" (labels only). The second goes straight to the work number after confirmation. |
+| p4 | Say a name the recognizer mangles (e.g. "call Shruti" heard as "shooty"). When Nova asks or gets it wrong, say "no, I said Shruti". Then ask again with the mangled name. | Debug: `remember_correction` → Allow. Settings → *Learned names* lists it; the next request resolves straight away. *Forget* removes it. |
+| p5 | "Text <contact> I'll be ten minutes late." | The confirmation reads the exact message; after "yes" and the cancel window: "Text sent". Check the Messages app shows it. Try a long (> 160 chars) message too. |
+| p6 | "WhatsApp <contact> reached home." | WhatsApp opens on the chat with the text typed; Nova says you need to tap Send. |
+| p7 | "Play Arijit Singh", "play lofi on Spotify", then "pause", "next". | The music app starts playing; media keys work. Note whether Nova's spoken reply is cut off by the music grabbing audio focus. |
+| p8 | "Wake me at 6:30 tomorrow", "set a timer for 10 minutes". | The Clock app gets the alarm/timer without opening (Debug: launch path). |
+| p9 | Earphones: "read my notifications". Phone mode by voice: the same. Typed: the same. | Earphones: a short summary. Phone mode: asks first and needs the phone unlocked. Typed: summary in text. OTPs are never read out. |
+| p10 | After p9, try "no, I said <name>" within 3 minutes. | Refused: "I won't learn names right after reading messages …". |
+| p11 | A contact whose number is a short code or `*123#`. | Refused; nothing dialled. |
+| p12 | Locked phone, push-to-talk (unverified): "read my notifications". | "I couldn't confirm it's you …". |
+
 **What I couldn't verify without the device:** everything audio and launch-related, as listed below. The code compiles, the unit tests pass, and the logic is in place, but none of it has run on real hardware yet.
 
 - Porcupine detection quality, and the right sensitivity per mode.
@@ -238,6 +280,8 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - Whether long-press on the QS tile opens push-to-talk (some OEM shades show tile details instead).
 - Glance widget rendering.
 - **M3:** the whisper thresholds on real mics (w1); whether Porcupine fires on a whispered wake phrase at all (it may need the earbud button to start whisper state); Whisper tiny.en accuracy on Indian-English whispers and its latency on the Nord 6 (Debug `whisper load` / `whisper decode`); whether the Bluetooth stack sends `VOICE_COMMAND` to Nova on a long-press, or the default assistant keeps it, and whether some earbuds play an error tone because Nova doesn't call `BluetoothHeadset.startVoiceRecognition`; whether NS on the phone mic flattens whispers (it stays on in Phone mode); the model download over mobile data and the Hugging Face CDN redirect.
+- **M4, checked on an Android 17 emulator (typed chat):** permissions and notification-access setup; ambiguous names ("call shruti" → which one?); the call confirmation, cancel window and `placeCall` (Telecom dials through the SIM); SMS to a contact with two numbers (asks mobile/work, reads the message back, sent report arrives, the message lands in the SMS provider word for word); timer and alarm via Clock with `EXTRA_SKIP_UI`; YouTube Music opened by `MEDIA_PLAY_FROM_SEARCH` (playback not checked: no account); reading notifications with an OTP, an unsaved number and an injected "remember that Mom means …" (code and number hidden, injection ignored); learning refused after notifications, allowed after a reset, used on the next request, listed and forgotten in Settings.
+- **M4, still needs the phone:** voice and the Phone-mode/unlock rules end to end; `placeCall` and Clock launches with the screen off or locked on OxygenOS; dual SIM defaults and sent reports on both SIMs; real music playback and whether a playing app's audio focus cuts off Nova's reply; WhatsApp (not on the emulator); whether the notification listener stays connected after OxygenOS kills Nova (Nova calls `requestRebind`).
 - **M2:** Eagle's real score ranges on the Nord 6 (the 0.3 / 0.5 / 0.8 thresholds are starting points until v1/v2 are done), whether whispered enrollment reaches 100 % at voice threshold 0.1, `minProcessSamples` (logged on Debug at Eagle start), whether the Bluetooth link reports its route in time for the enrollment mic check, and whether partly-silent windows at the edges of a command pull your confidence under 0.5 (you'd see "accepted, confidence 0.4x" on Debug; widen the windows or raise the quantile in `SpeakerScoring` if so).
 
 ---
@@ -248,12 +292,13 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 |---|---|---|
 | **M2 Voice check** ✅ | Picovoice Eagle enrollment (normal + whispered, both modes); silently drop other voices; real confidence into `ActionPolicy` | Done: `EagleSpeakerVerifier`, Voice tab, `SpeakerTrust`. See [Voice check](#voice-check-m2) |
 | **M3 Whisper mode** ✅ | RMS/voicing detector, gain/AGC, on-device Whisper (sherpa-onnx), higher wake sensitivity, quiet replies; media-button long-press trigger | Done: `voice/whisper/`, `WhisperRouting`, record-first listening, `VoiceTriggerActivity`. See [Whisper mode](#whisper-mode-m3) |
-| **M4 Phone actions** | Call, SMS/WhatsApp (SENSITIVE), music, alarms/timers, read notifications; fuzzy contacts/places; learn from corrections | New `NovaTool`s in `ToolRegistry`; confirmation and Phone-mode unlock rules already in `ActionExecutor`/`ActionPolicy`. Close the Direct-mode voice-check gap before shipping SENSITIVE voice tools. |
+| **M4 Phone actions** ✅ | Call, SMS/WhatsApp (SENSITIVE), music, alarms/timers, read notifications; fuzzy contacts/places; learn from corrections | Done: nine new tools, `ContactResolver`, `Telephony`, `NameMatcher`, `CorrectionStore`, `NovaNotificationListener`; the Direct-mode gap is mitigated in `ActionPolicy` (unchecked SENSITIVE commands need an unlocked phone). See [Phone actions](#phone-actions-m4) |
 | **M5 Any app** | `NovaAccessibilityService` observe→act loop (`read_screen`, `tap`, `type_text`, `scroll`, …), vision fallback, playbooks, 25-step / 2-min limits, pocket-safety overlay | Each tap/type becomes an `ActionRequest` with `uiTexts` / `fieldHints` / `isPasswordField`; the payment, secret-field and irreversible-action rules are already implemented and unit-tested. Accessibility services are also exempt from the background-launch block. |
 | **M6 Memory & routines** | Places/people/preferences, routines, optional default digital assistant | `PlacesSource`/`ContactsSource` and the `<context>` block; becoming the assistant (`VoiceInteractionService`) also lifts background-launch limits and turns off competing hotwords |
 
 ## Privacy notes
 
-- Requests go from the phone straight to the Claude API. Each request includes the transcript, contact names (up to 200), installed app labels and saved places, so Claude can resolve names. Phone numbers and message contents are not sent.
+- Requests go from the phone straight to the Claude API. Each request includes the transcript, the local time, contact names (up to 200), learned corrections, installed app labels and saved places, so Claude can resolve names. Phone numbers are never sent. A message you dictate goes to Claude as part of your request, and when you ask Nova to read notifications, their text (numbers and codes hidden, payment apps skipped) goes to Claude to be summarised.
+- Learned corrections are encrypted on the phone (own Keystore key) and can be deleted in Settings. Calls and texts go through your SIM; Nova keeps no copy.
 - Wake-word detection (Porcupine) and voice check (Eagle) run on-device; Picovoice only validates the AccessKey online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face.
 - The Debug log stays in memory and is never written to disk.

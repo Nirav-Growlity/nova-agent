@@ -12,6 +12,19 @@ class SpeakerTrust(initial: SpeakerCheck) {
     var current: SpeakerCheck = initial
         private set
 
+    /**
+     * Eagle scored and accepted something the user said after the trigger (command, follow-up or
+     * answer). Without that (Direct recognizer mode), only the wake word was checked, and
+     * ActionPolicy asks for an unlocked phone before SENSITIVE actions. A checked follow-up or
+     * answer counts too, even if the command itself wasn't: the owner is evidently there.
+     */
+    var commandChecked = false
+        private set
+
+    fun noteUtterance(check: SpeakerCheck?) {
+        if (check?.scored == true) commandChecked = true
+    }
+
     /** Folds in a new check. Returns false (and leaves trust unchanged) if it was someone else. */
     fun refine(next: SpeakerCheck?): Boolean {
         val refined = current.refinedBy(next)

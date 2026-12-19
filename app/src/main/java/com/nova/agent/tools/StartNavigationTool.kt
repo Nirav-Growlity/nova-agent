@@ -4,14 +4,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import com.nova.agent.context.CorrectionKind
+import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.NameMatch
+import com.nova.agent.context.NameMatcher
+import com.nova.agent.context.PlacesSource
 import com.nova.agent.exec.ActivityLauncher
 import com.nova.agent.policy.ActionRequest
 import com.nova.agent.policy.ActionTier
 
-/** Turn-by-turn navigation in Google Maps via the google.navigation: intent. */
+/**
+ * Turn-by-turn navigation in Google Maps via the google.navigation: intent. A destination that
+ * clearly names a saved place ("hoem", or a learned correction) goes to that place's address.
+ */
 class StartNavigationTool(
     private val context: Context,
     private val launcher: ActivityLauncher,
+    private val places: PlacesSource,
+    private val corrections: CorrectionStore,
 ) : NovaTool {
     override val name = "start_navigation"
     override val tier = ActionTier.SAFE
@@ -35,8 +45,11 @@ class StartNavigationTool(
     )
 
     override suspend fun plan(input: ToolInput): ToolPlan {
-        val destination = input.string("destination")
+        val asked = input.string("destination")
             ?: return ToolPlan.Answer(ToolOutcome("destination is empty; ask the user where to go", isError = true))
+        val saved = savedPlace(asked)
+        val destination = saved?.address ?: asked
+        val spoken = saved?.name ?: asked
         val mode = when (input.string("travel_mode")) {
             "two_wheeler" -> "l"
             "walking" -> "w"
@@ -53,15 +66,19 @@ class StartNavigationTool(
         val request = ActionRequest(
             toolName = name,
             declaredTier = tier,
-            summary = "start navigation to $destination",
+            summary = "start navigation to $spoken",
             targetPackage = if (mapsInstalled) MAPS_PACKAGE else null,
             targetAppLabel = "Google Maps",
         )
-        return ToolPlan.Action(request, cancelWindowAnnouncement = "Navigating to $destination.") {
+        return ToolPlan.Action(request, cancelWindowAnnouncement = "Navigating to $spoken.") {
             val result = launcher.launch(intent, "Google Maps")
-            ToolOutcome(result.describeFor("Navigation to $destination"), isError = !result.started && !result.needsUserTap)
+            ToolOutcome(result.describeFor("Navigation to $spoken"), isError = !result.started && !result.needsUserTap)
         }
     }
+
+    private fun savedPlace(destination: String) =
+        (NameMatcher.match(destination, places.places(), { it.name }, corrections.aliases(CorrectionKind.PLACE))
+            as? NameMatch.Unique)?.match?.item
 
     private fun isInstalled(pkg: String) = runCatching {
         context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0)); true
