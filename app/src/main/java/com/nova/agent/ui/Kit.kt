@@ -380,7 +380,7 @@ fun NovaField(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Nova.text, unfocusedTextColor = Nova.text,
                 focusedContainerColor = Nova.raised, unfocusedContainerColor = Nova.raised,
-                focusedBorderColor = Nova.accent.copy(alpha = 0.4f), unfocusedBorderColor = Nova.line,
+                focusedBorderColor = Nova.accent.copy(alpha = 0.24f), unfocusedBorderColor = Nova.line,
                 cursorColor = Nova.accent,
                 focusedPlaceholderColor = Nova.textFaint, unfocusedPlaceholderColor = Nova.textFaint,
             ),

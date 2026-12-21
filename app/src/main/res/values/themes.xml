@@ -7,7 +7,7 @@
     </style>
 
     <!-- Floating sheets: see-through, no animation flash -->
-    <style name="Theme.Nova.Translucent" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Nova.Translucent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>
