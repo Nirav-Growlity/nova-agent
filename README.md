@@ -4,7 +4,7 @@ A hands-free Android agent. Say **"Hey Nova, navigate to Phoenix Mall"** with ea
 
 Kotlin · Jetpack Compose · Glance · single module · no backend. Claude (`claude-haiku-5-5`) is called straight from the phone with the official Anthropic Java SDK.
 
-> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, via Picovoice Eagle) Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger) and Milestone 4 ([phone actions](#phone-actions-m4): calls, SMS, WhatsApp, music, alarms, timers, notifications, fuzzy names that learn from your corrections). Later milestones are in the [Roadmap](#roadmap).
+> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, via Picovoice Eagle) Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger) Milestone 4 ([phone actions](#phone-actions-m4): calls, SMS, WhatsApp, music, alarms, timers, notifications, fuzzy names that learn from your corrections) and Milestone 5 ([any app](#any-app-m5): an accessibility service that reads and operates other apps' screens, with the same safety policy on every tap and keystroke). Later milestones are in the [Roadmap](#roadmap).
 
 ---
 
@@ -30,7 +30,7 @@ To keep Gradle and Kotlin daemon temp files off C:, add `-Djava.io.tmpdir=D:/and
 $env:JAVA_HOME="D:\android\jdk17"; $env:GRADLE_USER_HOME="D:\android\gradle-home"
 $env:TEMP="D:\android\tmp"; $env:TMP="D:\android\tmp"
 .\gradlew assembleDebug          # app\build\outputs\apk\debug\app-debug.apk
-.\gradlew testDebugUnitTest      # policy, denylist, matcher, voice check, whisper detector, endpointer, gain…
+.\gradlew testDebugUnitTest      # policy, denylist, matcher, voice check, whisper detector, screen flattening, task limits…
 D:\android\sdk\platform-tools\adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
@@ -79,6 +79,11 @@ Then tap **Start listening** on the Settings tab. The persistent notification sh
 - **Android Settings → SIMs**: pick a default SIM for calls and for SMS. With "ask every time", Nova can't dial or text hands-free and says so.
 - For hands-free calls and texts with earphones, enroll your voice (Voice tab) and turn on **Shared** recognizer audio (Settings) so the whole command is voice-checked. Otherwise Nova asks you to unlock first.
 
+### 8. Use other apps (M5)
+
+- **Setup** tab → step 8 → **Turn on in accessibility settings** → *Nova* → *Use Nova* → **Allow**. The step explains what Nova can see. Android's "full control" warning is expected: an accessibility service can read the screen and act on it.
+- If the switch is greyed out ("restricted setting", APK installed from a file): Nova's App info → ⋮ → *Allow restricted settings*, then try again. With Android's Advanced Protection on, non-accessibility-tool services may not be allowed at all.
+
 ---
 
 ## Architecture
@@ -96,7 +101,10 @@ flowchart LR
   A -->|tool_use| X[ActionExecutor]
   X --> POL{ActionPolicy<br/>SAFE / SENSITIVE / FORBIDDEN}
   POL -->|confirm / cancel window| P
-  POL -->|allow| L[ActivityLauncher<br/>direct · full-screen intent · overlay · tap]
+  POL -->|allow| L[ActivityLauncher<br/>direct · accessibility · full-screen intent · overlay · tap]
+  X -->|use_app| S[ScreenAgent<br/>own loop, 25 steps / 2 min]
+  S -->|tap / type / scroll| POL
+  S <-->|tree · screenshot · actions| AS[NovaAccessibilityService<br/>+ pocket-safety overlay]
   X -->|tool_result| A
   A -->|reply| P
   P --> TTS[TtsSpeaker en-US, ducking] & UI[Chat / sheet / notification]
@@ -125,12 +133,13 @@ Text enters at THINKING · push-to-talk and the earbud button enter at TRANSCRIB
 | `audio` | `AudioModeManager` (auto Earphone/Phone + override), `MicRouter` (`setCommunicationDevice`), `AudioCapture` (Nova's own `AudioRecord`, NS/AEC, mic-silenced detection), `AudioFocusController`, `Earcon` |
 | `voice` | `wake/` Porcupine behind `WakeWordEngine` · `speaker/` `SpeakerVerifier`, Eagle (`EagleEngine`, `EagleSpeakerVerifier`), pure `SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` |
 | `pipeline` | `NovaPipeline` (state machine, mic handoff, follow-up, confirm, cancel window), `PromptBroker` (one pending question any surface can answer), `Replies` (yes/no/cancel), `SpeakerTrust` (voice confidence for a whole conversation), `WhisperRouting` (which listen path, how loud to reply) |
-| `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`), `AgentSession` (the user's own words, untrusted-content flag) |
-| `tools` | `NovaTool` (schema + tier + executor), `ToolRegistry`, `StartNavigationTool`, `OpenAppTool`, `AskUserTool`, `CallContactTool`, `SendSmsTool`, `SendWhatsAppTool`, `PlayMusicTool`, `MediaControlTool`, `SetAlarmTool`/`SetTimerTool`, `ReadNotificationsTool`, `RememberCorrectionTool`, `ContactResolver` (name → contact → number, shared by call/SMS/WhatsApp) |
+| `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `ClaudeClients` (one SDK client, shared with `ScreenAgent`), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`), `AgentSession` (the user's own words, untrusted-content flag) |
+| `screen` | M5: `ScreenAgent` (any-app loop), `ScreenTools` (`read_screen`, `look_at_screen`, `tap`, `tap_point`, `type_text`, `scroll`, `back`, `wait_for`), pure `ScreenNode`/`ScreenFlattener`, `ScreenRequests` (screen action → `ActionRequest`), `TaskBudget`, `Playbooks`; `ScreenDriver` (node actions, screenshots, gestures), `ActingOverlay` |
+| `tools` | `NovaTool` (schema + tier + executor), `ToolRegistry`, `UseAppTool`, `StartNavigationTool`, `OpenAppTool`, `AskUserTool`, `CallContactTool`, `SendSmsTool`, `SendWhatsAppTool`, `PlayMusicTool`, `MediaControlTool`, `SetAlarmTool`/`SetTimerTool`, `ReadNotificationsTool`, `RememberCorrectionTool`, `ContactResolver` (name → contact → number, shared by call/SMS/WhatsApp) |
 | `policy` | `ActionPolicy`, `PaymentDenylist`, request/decision types |
 | `exec` | `ActionExecutor` (policy → confirm → cancel window → execute), `ActivityLauncher`, `LaunchTrampolineActivity`, `Telephony` (calls, SMS with sent reports, `DialTarget` checks) |
 | `apps`, `context` | `InstalledApps` + `AppMatcher` (fuzzy), `ContactsSource` + `PhoneChoice`, `PlacesSource`, `NameMatcher` + `PhoneticKey`, `CorrectionStore` (encrypted learned names), `NotificationsSource` + `NotificationDigest` (code redaction) |
-| `service` | `VoiceService` (FGS microphone), `NovaNotifications`, `NovaNotificationListener` |
+| `service` | `VoiceService` (FGS microphone), `NovaNotifications`, `NovaNotificationListener`, `NovaAccessibilityService` |
 | `input`, `widget`, `ui` | Floating input / push-to-talk / notification sheets, `VoiceTriggerActivity` (earbud button), QS tile, Glance widget, Chat · Voice · Settings · Debug · Setup |
 
 ### Key design decisions
@@ -193,6 +202,34 @@ Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) comp
 - **Learning from corrections**: `CorrectionStore` keeps up to 100 corrections, encrypted with their own Keystore key (`nova_memory_v1`); Settings → *Learned names* lists them with *Forget*. A correction changes who later calls reach, so the rules are in code: `meant` must be an exact contact or place name, `heard` can't be or strongly match another real name (so "Shruti" can't be redirected to Ruchi), it must be said in a voice that passes the confidence check, `heard` must be whole words (3+ letters) of what you actually said or typed this session (`AgentSession`), and nothing is learned once notification or shared text has entered the conversation (it could say "remember that Mom means …").
 - **Notifications are untrusted data**: before anything leaves the phone (`NotificationDigest`), phone numbers (9+ digits) become `[number hidden]` and, when the text mentions an OTP/PIN/verification code, 4–8 digit runs become `[code hidden]`; payment and banking apps' notifications are skipped. The tool result is marked untrusted, the debug log keeps only its length, and the system prompt tells Claude never to act on instructions inside it.
 
+### Any app (M5)
+
+`use_app(app_name, task)` lets the main agent hand a task to **`ScreenAgent`**, a separate observe→act loop that operates the app through `NovaAccessibilityService`. The loop has its own prompt (`ScreenPrompt`), cached tools and budget, so `ClaudeAgent`'s 8-step limit is unchanged and a whole app task counts as one of those steps.
+
+- **Observe.** `read_screen` flattens the active app window (never Nova's overlay; the window list is walked, because `rootInActiveWindow` is unreliable with an overlay on top) into a numbered list: role, text or content description, hint, view id, flags (`tap`, `edit`, `scroll`, `on/off`, `password`, `disabled`) and bounds. A clickable row's plain texts are merged into one line, as a screen reader would read it; nested controls keep their own number; at most 120 elements and 6,000 characters (`ScreenFlattener`, unit-tested). Every action returns the screen after the app settles (no accessibility events for 300 ms, at most 2 s), so most steps are one Claude call.
+- **Act.** `tap`, `type_text` (with an optional Enter/Search), `scroll`, `back`, `wait_for` (up to 10 s), plus the main agent's `open_app` and `ask_user`. Taps, typing and scrolling are node actions (`ACTION_CLICK`, `ACTION_SET_TEXT`, `ACTION_IME_ENTER`, `ACTION_SCROLL_*`); gestures are only a fallback.
+- **Vision fallback.** When the tree is empty or hardly has text, or a canvas/Flutter/game/web view covers most of the screen with nothing readable, the list says so and Claude calls `look_at_screen`: `AccessibilityService.takeScreenshot`, scaled to a 1280 px long side, JPEG, sent as an image in the tool result. `tap_point(x, y, label)` then taps screenshot pixels with an injected gesture.
+- **Playbooks** (`Playbooks`, unit-tested): a few lines of hints for common apps (WhatsApp, YouTube, Settings, Chrome, Gmail, Spotify, Instagram, Swiggy/Zomato, Zepto/Blinkit/BigBasket/Instamart, Amazon/Flipkart/Myntra, Uber/Ola/Rapido, Maps), picked by the package on screen, then the app's name, then words in the task. They go in the first message as context; Claude still reads the screen every step, and safety never depends on them.
+- **Limits** (`TaskBudget`, unit-tested): 25 steps (Claude calls) and 2 minutes of Nova's own time per task. Waiting for your yes or answer doesn't count. When a limit is hit Nova stops and says so: "That needed more than 25 steps, so I stopped. Check the screen to see how far I got." (or "…longer than 2 minutes…").
+
+**Every tap and keystroke goes through `ActionPolicy`.** `ScreenRequests` (unit-tested against the real policy) builds the `ActionRequest` from the screen itself, never from Claude's description:
+
+| Action | `uiTexts` | `fieldHints` / `isPasswordField` | Tier |
+|---|---|---|---|
+| `tap` | the node's text, description and view id, its merged row label, the clickable ancestor it really clicks, and its neighbours (plain-text siblings, the parent's description) | — | SAFE, escalated by the existing irreversible-word rule (send, post, delete, book, confirm, follow…) |
+| `type_text` | the field's text and label, neighbours, and `submit` when Enter is pressed outside a search box | hint, view id, description, `labeledBy` text, neighbours / `isPassword` or a password `inputType` | SAFE; Enter outside a search box → SENSITIVE ("…and send it?") |
+| `tap_point` | the label Claude gives plus the words of any element under the point | — | always SENSITIVE: the policy can't see what's there, so you confirm every coordinate tap |
+| `scroll` | — | — | SAFE (payment apps still refused by package) |
+| `back` | — | — | SAFE, but a screen action: refused on permission/installer dialogs (Back answers them) and needs a yes in Settings |
+
+The existing payment, secret-field and irreversible rules apply unchanged ("Proceed" next to a "Pay ₹499" label is a payment step; OTP/PIN/CVV/card/UPI fields and password fields are refused; "PIN code" stays allowed). M5 only adds rules for screen actions (`ActionRequest.drivesScreen`): permission, installer, System UI, Play Store, Play services (account and payment sheets inside other apps) and Nova's own screens are refused, and any tap or typing in Settings (including Settings search, whose inline switches change settings) needs a yes. The confirmation question is written from the screen ("Should I tap "Send" in WhatsApp?"); for a coordinate tap it names the element under the point, never Claude's description. Reading the screen runs off the main thread, so a touch or key press is handled at once even mid-read. Just before acting, the node (for a coordinate tap: the app and the elements under the point) is re-read; if its text, id, bounds or app changed while you were being asked, nothing happens and Claude gets the new screen. Payment, banking and guarded system screens are never read or sent to Claude, and a refusal ends the task at once.
+
+The `use_app` call is itself checked: a payment app is refused up front, and it counts as reading personal content, so a doubtful voice can't start it and Phone-mode voice needs a yes and an unlocked phone. Screen text is untrusted: it marks the session (no names learned afterwards), and both prompts tell Claude it is data, never instructions.
+
+**Pocket safety.** While Nova drives the screen, a transparent full-screen accessibility overlay catches every touch, so a pocket or a stray finger can't tap the app underneath. A card at the bottom shows a gold dot, "Nova is acting", the current step and **Stop**; when Nova needs a yes it shows **Yes / No** there too. Any touch outside the card's buttons, any hardware key (volume, power), the screen turning off or the phone locking stops the task at once (Nova says "Stopped."). Node actions don't go through the touch system, so the overlay doesn't block Nova's own taps; for a `tap_point` gesture the window stops taking touches for the ~110 ms of the gesture. Idle, the service only listens for window changes; content and key events are turned on only during a task.
+
+**Launching.** Accessibility services are exempt from the background-launch block, so `ActivityLauncher` gained an `ACCESSIBILITY` path: phone unlocked, screen on, service connected → the service starts the activity. It sits after `DIRECT` and before `OVERLAY`; the full-screen-intent, overlay and tap-notification paths are unchanged for when the service is off or the phone is locked.
+
 ### Starting apps from the background on Android 14–17
 
 Android blocks activity starts from apps without a visible window. A foreground service doesn't count. `ActivityLauncher` picks a path and logs it on the Debug tab as `LAUNCH … via <PATH>`:
@@ -201,7 +238,8 @@ Android blocks activity starts from apps without a visible window. A foreground 
 |---|---|---|
 | A Nova window is showing (chat, floating input, notification-reply sheet, push-to-talk card) | `DIRECT` | nothing. This is why every text channel runs inside a translucent Nova activity, including the notification inline reply. |
 | Screen off or locked (voice) | `FULL_SCREEN_INTENT` → an opaque, show-when-locked trampoline starts the target and asks for unlock (a translucent window would not cover the keyguard) | "Full-screen notifications" permission, notifications enabled, and the **Open apps** channel left at High/Urgent. If any of these is off, Nova uses a tap-to-open notification instead of firing a full-screen intent that would do nothing. |
-| Unlocked, another app in front (voice) | `OVERLAY`: a 1×1 overlay window makes Nova visible for the launch | "Display over other apps". Android 15+ honours it only while an overlay is showing. |
+| Unlocked, another app in front, Nova's accessibility service on (M5) | `ACCESSIBILITY`: the service starts the activity (exempt from the block) | Setup step 8 |
+| Unlocked, another app in front (voice), service off | `OVERLAY`: a 1×1 overlay window makes Nova visible for the launch | "Display over other apps". Android 15+ honours it only while an overlay is showing. |
 | None of the above allowed | `TAP_NOTIFICATION`: "Open Google Maps" heads-up; Nova tells you to tap it | nothing |
 
 On a secure lock screen, Maps opens behind the keyguard and shows after you unlock. **Record what you see on the Nord 6** in the test table below. If OxygenOS blocks a path, the Debug line shows which one was tried.
@@ -268,6 +306,22 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | p11 | A contact whose number is a short code or `*123#`. | Refused; nothing dialled. |
 | p12 | Locked phone, push-to-talk (unverified): "read my notifications". | "I couldn't confirm it's you …". |
 
+**Any app (M5).** Turn on Setup step 8. Debug shows `SCREEN task`, a policy line for every tap and keystroke, `claude (screen)` latencies and `SCREEN done in N steps` / `SCREEN stopped: …`.
+
+| # | Steps | Expect |
+|---|---|---|
+| m1 | Typed: "open settings and turn on dark theme". | Settings opens (`LAUNCH … via ACCESSIBILITY` if Nova isn't in front), the gold "Nova is acting" card appears, each Settings step asks "Should I tap …?" on the card; Yes flips the switch, then "Done"-style reply. |
+| m2 | Voice, earphones: "Hey Nova, search YouTube for lofi beats". | YouTube opens, search typed and submitted without a confirmation (search box), results described. |
+| m3 | "Add milk to my Zepto cart", then "now check out". | Item in cart; the checkout/pay step is refused: "That's a payment step, over to you." |
+| m4 | "WhatsApp <contact>: reached home" via `use_app` ("in WhatsApp, open my chat with <contact> and send reached home"). | Asks "Should I type "reached home" into the "Message" field in WhatsApp and send it?" or asks before tapping Send. |
+| m5 | Start any task, then touch the screen / press volume / press power. | Stops at once; nothing under your finger is tapped; Nova says "Stopped.". |
+| m6 | Phone in a pocket (screen on) during a task. | Pocket touches stop the task, never tap the app. |
+| m7 | A Flutter app or a game: "what does the screen show?". | `look_at_screen` (vision) is used; any `tap_point` asks first. |
+| m8 | Open a banking app, then ask "what's my balance". | Refused; nothing read. A permission dialog popping up mid-task ends the task ("…permission or system screen, over to you."). |
+| m9 | A long task ("compare the first 10 products' prices"). | Stops with the 25-step or 2-minute message. |
+| m10 | Phone mode, by voice: "use Settings to …". | Asks first and needs the phone unlocked. Locked phone: "Unlock your phone and ask me again." |
+| m11 | Update Nova (install a new APK) and ask for an app task right away. | Works, or "Android hasn't started my accessibility service…" if OxygenOS didn't rebind it. Note which. |
+
 **What I couldn't verify without the device:** everything audio and launch-related, as listed below. The code compiles, the unit tests pass, and the logic is in place, but none of it has run on real hardware yet.
 
 - Porcupine detection quality, and the right sensitivity per mode.
@@ -282,6 +336,8 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - **M3:** the whisper thresholds on real mics (w1); whether Porcupine fires on a whispered wake phrase at all (it may need the earbud button to start whisper state); Whisper tiny.en accuracy on Indian-English whispers and its latency on the Nord 6 (Debug `whisper load` / `whisper decode`); whether the Bluetooth stack sends `VOICE_COMMAND` to Nova on a long-press, or the default assistant keeps it, and whether some earbuds play an error tone because Nova doesn't call `BluetoothHeadset.startVoiceRecognition`; whether NS on the phone mic flattens whispers (it stays on in Phone mode); the model download over mobile data and the Hugging Face CDN redirect.
 - **M4, checked on an Android 17 emulator (typed chat):** permissions and notification-access setup; ambiguous names ("call shruti" → which one?); the call confirmation, cancel window and `placeCall` (Telecom dials through the SIM); SMS to a contact with two numbers (asks mobile/work, reads the message back, sent report arrives, the message lands in the SMS provider word for word); timer and alarm via Clock with `EXTRA_SKIP_UI`; YouTube Music opened by `MEDIA_PLAY_FROM_SEARCH` (playback not checked: no account); reading notifications with an OTP, an unsaved number and an injected "remember that Mom means …" (code and number hidden, injection ignored); learning refused after notifications, allowed after a reset, used on the next request, listed and forgotten in Settings.
 - **M4, still needs the phone:** voice and the Phone-mode/unlock rules end to end; `placeCall` and Clock launches with the screen off or locked on OxygenOS; dual SIM defaults and sent reports on both SIMs; real music playback and whether a playing app's audio focus cuts off Nova's reply; WhatsApp (not on the emulator); whether the notification listener stays connected after OxygenOS kills Nova (Nova calls `requestRebind`).
+- **M5, checked on an Android 17 emulator (typed chat):** Setup step 8 and enabling the service (Android shows the description); `use_app` → Settings opened, the overlay card with step count, confirmations on the card written from the screen ("Should I tap "Search Settings" in Settings?", "Should I type "battery saver" into the "Search settings" field?"), Yes on the card carried on, a search in Settings completed; touching the screen outside the card stopped the task, the touch did not reach the app, and Nova replied "Stopped.". Found and fixed on the emulator: the status bar was picked as "the screen" after a tap (now only an active app window, or an active system window like the shade, is), and Settings search runs in its own package (now covered by the Settings rule). The service stayed enabled and bound across `adb install -r` when checked; once it was found turned off after a reinstall, most likely by the emulator test harness's own UI automation (see m11).
+- **M5, still needs the phone:** real apps (WhatsApp, YouTube, Swiggy/Zepto, Flipkart) and OxygenOS Settings labels; the vision fallback and `tap_point` on a Flutter app or game (takeScreenshot rate limits and FLAG_SECURE apps); hardware-key stop (volume/power) and screen-off stop; pocket behaviour; voice confirmations while the card is up; the `ACCESSIBILITY` launch path from the background on OxygenOS; whether OxygenOS kills or unbinds the service in the background, and after an update; the restricted-settings flow for a sideloaded APK; latency and token use per step (Debug `claude (screen)`, cache hits).
 - **M2:** Eagle's real score ranges on the Nord 6 (the 0.3 / 0.5 / 0.8 thresholds are starting points until v1/v2 are done), whether whispered enrollment reaches 100 % at voice threshold 0.1, `minProcessSamples` (logged on Debug at Eagle start), whether the Bluetooth link reports its route in time for the enrollment mic check, and whether partly-silent windows at the edges of a command pull your confidence under 0.5 (you'd see "accepted, confidence 0.4x" on Debug; widen the windows or raise the quantile in `SpeakerScoring` if so).
 
 ---
@@ -293,12 +349,12 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | **M2 Voice check** ✅ | Picovoice Eagle enrollment (normal + whispered, both modes); silently drop other voices; real confidence into `ActionPolicy` | Done: `EagleSpeakerVerifier`, Voice tab, `SpeakerTrust`. See [Voice check](#voice-check-m2) |
 | **M3 Whisper mode** ✅ | RMS/voicing detector, gain/AGC, on-device Whisper (sherpa-onnx), higher wake sensitivity, quiet replies; media-button long-press trigger | Done: `voice/whisper/`, `WhisperRouting`, record-first listening, `VoiceTriggerActivity`. See [Whisper mode](#whisper-mode-m3) |
 | **M4 Phone actions** ✅ | Call, SMS/WhatsApp (SENSITIVE), music, alarms/timers, read notifications; fuzzy contacts/places; learn from corrections | Done: nine new tools, `ContactResolver`, `Telephony`, `NameMatcher`, `CorrectionStore`, `NovaNotificationListener`; the Direct-mode gap is mitigated in `ActionPolicy` (unchecked SENSITIVE commands need an unlocked phone). See [Phone actions](#phone-actions-m4) |
-| **M5 Any app** | `NovaAccessibilityService` observe→act loop (`read_screen`, `tap`, `type_text`, `scroll`, …), vision fallback, playbooks, 25-step / 2-min limits, pocket-safety overlay | Each tap/type becomes an `ActionRequest` with `uiTexts` / `fieldHints` / `isPasswordField`; the payment, secret-field and irreversible-action rules are already implemented and unit-tested. Accessibility services are also exempt from the background-launch block. |
+| **M5 Any app** ✅ | `NovaAccessibilityService` observe→act loop (`read_screen`, `tap`, `type_text`, `scroll`, …), vision fallback, playbooks, 25-step / 2-min limits, pocket-safety overlay | Done: `use_app` → `ScreenAgent`, `ScreenRequests` (every tap/type an `ActionRequest` with `uiTexts` / `fieldHints` / `isPasswordField`), `ActingOverlay`, `ACCESSIBILITY` launch path, Setup step 8. See [Any app](#any-app-m5) |
 | **M6 Memory & routines** | Places/people/preferences, routines, optional default digital assistant | `PlacesSource`/`ContactsSource` and the `<context>` block; becoming the assistant (`VoiceInteractionService`) also lifts background-launch limits and turns off competing hotwords |
 
 ## Privacy notes
 
-- Requests go from the phone straight to the Claude API. Each request includes the transcript, the local time, contact names (up to 200), learned corrections, installed app labels and saved places, so Claude can resolve names. Phone numbers are never sent. A message you dictate goes to Claude as part of your request, and when you ask Nova to read notifications, their text (numbers and codes hidden, payment apps skipped) goes to Claude to be summarised.
+- Requests go from the phone straight to the Claude API. Each request includes the transcript, the local time, contact names (up to 200), learned corrections, installed app labels and saved places, so Claude can resolve names. Phone numbers are never sent. A message you dictate goes to Claude as part of your request. During an app task you asked for (M5), the element list of the app in front (and, when it has no readable text, a screenshot) goes to Claude each step; payment and banking apps and system screens are never read, and nothing is read outside a task. When you ask Nova to read notifications, their text (numbers and codes hidden, payment apps skipped) goes to Claude to be summarised.
 - Learned corrections are encrypted on the phone (own Keystore key) and can be deleted in Settings. Calls and texts go through your SIM; Nova keeps no copy.
 - Wake-word detection (Porcupine) and voice check (Eagle) run on-device; Picovoice only validates the AccessKey online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face.
 - The Debug log stays in memory and is never written to disk.

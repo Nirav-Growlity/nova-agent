@@ -14,6 +14,9 @@ object ToolSchema {
     fun integer(name: String, description: String) =
         Property(name, mapOf("type" to "integer", "description" to description))
 
+    fun boolean(name: String, description: String) =
+        Property(name, mapOf("type" to "boolean", "description" to description))
+
     fun enum(name: String, description: String, values: List<String>) =
         Property(name, mapOf("type" to "string", "description" to description, "enum" to values))
 

@@ -87,6 +87,39 @@ object PaymentDenylist {
         """\b(send|post|share|delete|remove|book|submit|confirm|transfer|uninstall|accept|subscribe|follow|call)\b"""
     )
 
+    /**
+     * Screens Nova never reads or drives through accessibility: permission prompts, app
+     * installers, the lock screen and shade, Google Play (purchases) and Play services (account
+     * and payment sheets shown inside other apps), and Nova itself (its own safety settings).
+     */
+    private val guardedSystemPackages = setOf(
+        "com.android.systemui",
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.nova.agent",
+    )
+    private val guardedFragments = listOf("permissioncontroller", "packageinstaller", "securitypermission", "keyguard")
+
+    /** System Settings (also on OxygenOS): screen actions there need a confirmation. */
+    private val systemSettingsPackages = setOf(
+        "com.android.settings", "com.oplus.settings", "com.oneplus.settings",
+        // Settings search runs in its own package and has inline switches (e.g. "Dark theme").
+        "com.google.android.settings.intelligence", "com.android.settings.intelligence",
+    )
+
+    fun isGuardedSystemPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        val pkg = packageName.lowercase(Locale.ROOT)
+        return pkg in guardedSystemPackages || guardedFragments.any { pkg.contains(it) }
+    }
+
+    fun isSystemSettingsPackage(packageName: String?): Boolean =
+        !packageName.isNullOrBlank() && packageName.lowercase(Locale.ROOT) in systemSettingsPackages
+
     fun isPaymentPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         val pkg = packageName.lowercase(Locale.ROOT)

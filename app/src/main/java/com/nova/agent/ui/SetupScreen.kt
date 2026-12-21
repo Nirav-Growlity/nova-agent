@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.nova.agent.core.AppGraph
+import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.VoiceService
 
 /** Runtime permissions, special access, and the OnePlus / OxygenOS battery steps. */
@@ -60,6 +61,8 @@ fun SetupScreen(graph: AppGraph) {
     val enrolled by graph.voiceCheck.enrolled.collectAsState()
     val handler = remember(refresh) { voiceCommandHandler(context) }
     val notifAccess = remember(refresh) { graph.phoneNotifications.isGranted() }
+    val a11yOn = remember(refresh) { NovaAccessibilityService.isEnabled(context) }
+    val a11yConnected by NovaAccessibilityService.instance.collectAsState()
     val permOk = permissions.map { granted(context, it) }
     val checks = permOk + listOf(
         nm.canUseFullScreenIntent(),
@@ -68,6 +71,7 @@ fun SetupScreen(graph: AppGraph) {
         enrolled.isNotEmpty(),
         handler == context.packageName,
         notifAccess,
+        a11yOn,
     )
     val done = checks.count { it }
 
@@ -154,6 +158,36 @@ fun SetupScreen(graph: AppGraph) {
             )
             if (!notifAccess) NovaButton("Allow notification access", { open(context, graph.phoneNotifications.settingsIntent()) }, tone = Tone.Tonal)
         }
+
+        Step(8, "Use other apps", NovaIcons.Pointer, a11yOn) {
+            CheckRow(
+                "Nova accessibility service", a11yOn,
+                when {
+                    a11yOn && a11yConnected != null -> "On and connected"
+                    a11yOn -> "On, connecting"
+                    else -> "Off"
+                },
+            )
+            Hint(
+                "Lets Nova do things inside apps when you ask (\"search Swiggy for paneer pizza\", \"turn on dark mode\"). " +
+                    "During a task Nova can see the text, buttons and fields of the app in front, and a screenshot when an app " +
+                    "has no readable text; it sends that to Claude to decide the next tap. It never reads payment or banking apps, " +
+                    "never types passwords, OTPs or card details, and asks you before anything that sends, posts, deletes, books " +
+                    "or changes settings. Outside a task it looks at nothing.",
+            )
+            Hint("While it works a card says \"Nova is acting\". Touch the screen anywhere, press any button or tap Stop to stop it at once.")
+            if (!a11yOn) {
+                NovaButton("Turn on in accessibility settings", { open(context, accessibilitySettings(context)) }, tone = Tone.Tonal)
+                Hint(
+                    "Find Nova under Installed apps or Downloaded apps and turn it on. If Android says the setting is restricted " +
+                        "(Nova installed from a file), open Nova's App info, tap ⋮, choose Allow restricted settings, then try again. " +
+                        "With Advanced Protection on, Android may not allow it at all.",
+                )
+                NovaButton("Open Nova's App info", {
+                    open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                }, tone = Tone.Ghost, icon = NovaIcons.Arrow)
+            }
+        }
     }
 }
 
@@ -192,6 +226,15 @@ private fun voiceCommandHandler(context: Context): String? {
     val handlers = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName }.toSet()
     // With no default, resolveActivity returns the chooser, which isn't one of the handlers.
     return pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeIf { it in handlers }
+}
+
+/** Accessibility settings, scrolled to Nova's entry where the phone supports it. */
+private fun accessibilitySettings(context: Context): Intent {
+    val component = NovaAccessibilityService.component(context).flattenToString()
+    val args = android.os.Bundle().apply { putString(":settings:fragment_args_key", component) }
+    return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .putExtra(":settings:fragment_args_key", component)
+        .putExtra(":settings:show_fragment_args", args)
 }
 
 private fun granted(context: Context, permission: String) =

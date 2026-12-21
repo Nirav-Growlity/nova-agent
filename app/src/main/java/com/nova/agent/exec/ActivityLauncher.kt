@@ -14,6 +14,7 @@ import com.nova.agent.core.EventLog
 import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.core.quietly
+import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.NovaNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -22,6 +23,11 @@ import kotlinx.coroutines.withContext
 enum class LaunchPath {
     /** A Nova window is visible, so Android lets us start activities normally. */
     DIRECT,
+    /**
+     * Unlocked, screen on, Nova's accessibility service connected: it starts the activity itself.
+     * Accessibility services are exempt from the background-launch block (M5).
+     */
+    ACCESSIBILITY,
     /** Screen off / locked: full-screen intent opens a show-when-locked trampoline, which starts the target. */
     FULL_SCREEN_INTENT,
     /** Unlocked, another app in front: a 1x1 overlay window makes Nova "visible" for the launch. */
@@ -49,7 +55,8 @@ data class LaunchResult(val path: LaunchPath, val started: Boolean, val needsUse
  *    reply sheet, push-to-talk card) → DIRECT.
  *  - Voice with screen off / locked → FULL_SCREEN_INTENT (needs "full-screen notifications"
  *    permission, which Android 14+ does not grant by default to non-call apps).
- *  - Voice with the phone unlocked in another app → OVERLAY if "Display over other apps" is
+ *  - Voice with the phone unlocked in another app → ACCESSIBILITY when Nova's accessibility
+ *    service is on (exempt from the block), else OVERLAY if "Display over other apps" is
  *    granted (Android 15+ only honours that permission while an overlay window is showing, hence
  *    the 1x1 window), otherwise the full-screen intent degrades to a heads-up the user taps.
  * Every launch logs which path ran so on-device behaviour can be documented.
@@ -80,11 +87,15 @@ class ActivityLauncher(
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val screenOff = !lockState.isScreenOn
         val locked = lockState.isKeyguardShowing
+        val a11y = NovaAccessibilityService.instance.value
         val result = when {
             hasVisibleActivity && !locked -> {
                 context.startActivity(target)
                 LaunchResult(LaunchPath.DIRECT, started = true, needsUserTap = false, behindLock = false)
             }
+            // Falls through to the older paths if the service refuses (it may be shutting down).
+            !screenOff && !locked && a11y != null && runCatching { a11y.startActivity(target) }.isSuccess ->
+                LaunchResult(LaunchPath.ACCESSIBILITY, started = true, needsUserTap = false, behindLock = false)
             screenOff || locked -> {
                 if (canUseFullScreenIntent) {
                     notifications.postLaunch(label, target, fullScreen = true)
@@ -106,7 +117,7 @@ class ActivityLauncher(
         log.add(
             NovaEvent.Launch(
                 label, result.path.name,
-                "screenOn=${!screenOff} keyguard=$locked visible=$hasVisibleActivity fsi=$canUseFullScreenIntent overlay=$canDrawOverlays"
+                "screenOn=${!screenOff} keyguard=$locked visible=$hasVisibleActivity a11y=${a11y != null} fsi=$canUseFullScreenIntent overlay=$canDrawOverlays"
             )
         )
         result

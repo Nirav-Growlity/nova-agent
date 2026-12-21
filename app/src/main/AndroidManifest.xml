@@ -152,6 +152,20 @@
             </intent-filter>
         </service>
 
+        <!-- M5 any app: reads and operates other apps' screens, only during a task the user asked for -->
+        <service
+            android:name=".service.NovaAccessibilityService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
+
         <service
             android:name=".input.NovaTileService"
             android:exported="true"

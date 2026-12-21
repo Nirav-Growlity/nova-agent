@@ -2,6 +2,7 @@ package com.nova.agent.core
 
 import android.content.Context
 import com.nova.agent.agent.ClaudeAgent
+import com.nova.agent.agent.ClaudeClients
 import com.nova.agent.apps.InstalledApps
 import com.nova.agent.audio.AudioFocusController
 import com.nova.agent.audio.AudioModeManager
@@ -15,7 +16,9 @@ import com.nova.agent.exec.ActivityLauncher
 import com.nova.agent.exec.Telephony
 import com.nova.agent.pipeline.NovaPipeline
 import com.nova.agent.policy.ActionPolicy
+import com.nova.agent.screen.ScreenAgent
 import com.nova.agent.security.SecretStore
+import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.NovaNotifications
 import com.nova.agent.settings.SettingsRepository
 import com.nova.agent.tools.AskUserTool
@@ -32,6 +35,7 @@ import com.nova.agent.tools.SetAlarmTool
 import com.nova.agent.tools.SetTimerTool
 import com.nova.agent.tools.StartNavigationTool
 import com.nova.agent.tools.ToolRegistry
+import com.nova.agent.tools.UseAppTool
 import com.nova.agent.voice.speaker.EagleEngine
 import com.nova.agent.voice.speaker.EagleSpeakerVerifier
 import com.nova.agent.voice.speaker.VoiceCheck
@@ -50,7 +54,7 @@ import kotlinx.coroutines.SupervisorJob
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
  * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
- * phone-action tools and learned corrections (M4).
+ * phone-action tools and learned corrections (M4), the any-app loop (M5).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -78,13 +82,27 @@ class AppGraph(context: Context) {
     val launcher = ActivityLauncher(app, lockState, notifications, log)
     private val telephony = Telephony(app, log)
     private val contactResolver = ContactResolver(contacts, corrections)
+    val claude = ClaudeClients(secrets)
+    private val openApp = OpenAppTool(installedApps, launcher)
+    private val askUser = AskUserTool()
+    private val screenAgent = ScreenAgent(
+        clients = claude,
+        policy = policy,
+        lockState = lockState,
+        apps = installedApps,
+        log = log,
+        conversation = conversation,
+        sharedTools = listOf(openApp, askUser),
+        prompts = { pipeline.prompts },
+        serviceEnabled = { NovaAccessibilityService.isEnabled(app) },
+    )
 
     /** Fixed order: the tools block is part of the cached prompt prefix. */
     val tools = ToolRegistry(
         listOf(
             StartNavigationTool(app, launcher, places, corrections),
-            OpenAppTool(installedApps, launcher),
-            AskUserTool(),
+            openApp,
+            askUser,
             CallContactTool(contactResolver, telephony, launcher),
             SendSmsTool(contactResolver, telephony),
             SendWhatsAppTool(contactResolver, telephony, installedApps, launcher),
@@ -94,10 +112,11 @@ class AppGraph(context: Context) {
             SetTimerTool(launcher),
             ReadNotificationsTool(phoneNotifications),
             RememberCorrectionTool(corrections, contacts, places),
+            UseAppTool(installedApps, screenAgent),
         )
     )
     val executor = ActionExecutor(tools, policy, lockState, log, conversation)
-    val agent = ClaudeAgent(secrets, tools, executor, log)
+    val agent = ClaudeAgent(claude, tools, executor, log)
 
     val voiceprints = VoiceProfileStore(app)
     private val eagle = EagleEngine(app, secrets, log)
@@ -106,7 +125,7 @@ class AppGraph(context: Context) {
     val whisperModels = WhisperModelStore(app, scope, log)
     val whisperStt = WhisperSpeechToText(whisperModels, log)
 
-    val pipeline = NovaPipeline(
+    val pipeline: NovaPipeline = NovaPipeline(
         context = app,
         scope = scope,
         settings = settings,
