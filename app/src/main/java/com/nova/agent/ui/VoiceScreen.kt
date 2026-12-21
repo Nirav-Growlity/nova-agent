@@ -1,6 +1,7 @@
 package com.nova.agent.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -112,13 +112,22 @@ fun VoiceScreen(graph: AppGraph) {
             }
         }
 
-        AnimatedVisibility(recording != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        AnimatedVisibility(
+            recording != null,
+            enter = expandVertically(tween(Motion.ENTER, easing = Motion.EaseOut)) + fadeIn(tween(Motion.ENTER, easing = Motion.EaseOut)),
+            exit = shrinkVertically(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut)) + fadeOut(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut)),
+        ) {
             var shown by remember { mutableStateOf(recording) }
             if (recording != null) shown = recording
             shown?.let { kind -> RecordingPanel(kind, progress) { job?.cancel(); message = "Cancelled" } }
         }
-        AnimatedVisibility(message.isNotBlank(), enter = fadeIn(), exit = fadeOut()) {
-            StatusPill(message, Nova.textFaint)
+        AnimatedVisibility(
+            message.isNotBlank(),
+            enter = fadeIn(tween(Motion.QUICK, easing = Motion.EaseOut)),
+            exit = fadeOut(tween(Motion.exit(Motion.QUICK), easing = Motion.EaseOut)),
+        ) {
+            // Pulses once each time a new result lands.
+            StatusPill(message, Nova.textFaint, Modifier.successPulse(message))
         }
 
         Row(Modifier.padding(top = 8.dp)) {
@@ -149,7 +158,7 @@ fun VoiceScreen(graph: AppGraph) {
             Hint("Tap, then say a sentence. Nova records 4 seconds on the ${testMic.label} and scores it against each voiceprint.")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 NovaButton(
-                    if (testing) "Listening…" else "Test my voice",
+                    "Test my voice",
                     onClick = {
                         testing = true
                         testResult = null
@@ -158,7 +167,12 @@ fun VoiceScreen(graph: AppGraph) {
                         }
                     },
                     tone = Tone.Primary, icon = NovaIcons.Mic,
-                    enabled = recording == null && !testing && enrolled.any { it.mic == testMic },
+                    enabled = recording == null && enrolled.any { it.mic == testMic },
+                    busy = testing, busyLabel = "Listening…",
+                    disabledReason = when {
+                        recording != null -> "Wait for the recording to finish"
+                        else -> "Enroll a ${testMic.label} voiceprint first"
+                    },
                 )
                 if (testing) LiveBars(Nova.tide, true, Modifier.size(width = 40.dp, height = 22.dp), bars = 7)
             }
@@ -201,7 +215,7 @@ private fun RecordingPanel(kind: VoiceProfileKind, progress: VoiceEnrollment.Pro
         Hint(kind.instruction + " Find a quiet spot.")
         progress.hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Nova.text) }
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.raised).padding(16.dp),
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Nova.raised).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ENROLL_SENTENCES.forEach { Text("“$it”", style = MaterialTheme.typography.bodyLarge, color = Nova.text) }
@@ -252,9 +266,14 @@ private fun WhisperSection(graph: AppGraph) {
                 NovaButton("Cancel", graph.whisperModels::cancel, tone = Tone.Ghost)
             }
             WhisperModelStore.State.Ready ->
-                NovaButton("Delete model", { scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() } }, tone = Tone.Danger, icon = NovaIcons.Trash)
+                HoldButton(
+                    "Hold to delete model",
+                    { scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() } },
+                    confirmTitle = "Delete Whisper model",
+                    confirmBody = "Frees ${mb(WhisperModel.totalBytes)}. Whispered commands go back to Android's recognizer until you download it again.",
+                )
             is WhisperModelStore.State.Failed -> {
-                Text(m.message, color = Nova.danger, style = MaterialTheme.typography.bodySmall)
+                Text("Download failed: ${m.message}", color = Nova.danger, style = MaterialTheme.typography.bodySmall)
                 NovaButton("Try again", graph.whisperModels::download, tone = Tone.Tonal)
             }
         }
@@ -305,15 +324,22 @@ private fun ProfileTile(
         NovaButton(
             if (enrolled) "Re-enroll" else "Enroll", onEnroll, Modifier.fillMaxWidth(),
             tone = Tone.Tonal, enabled = !busy && blockedReason == null,
+            // blockedReason is already shown above; only explain the busy case here.
+            disabledReason = if (busy && blockedReason == null) "Finish the current recording first" else null,
         )
-        if (enrolled) NovaButton("Delete", onDelete, Modifier.fillMaxWidth(), tone = Tone.Ghost, enabled = !busy)
+        // Deleting a voiceprint can't be undone (you'd have to record it again), so it's a hold.
+        if (enrolled) HoldButton(
+            "Hold to delete", onDelete, Modifier.fillMaxWidth(), enabled = !busy,
+            confirmTitle = "Delete ${kind.title}",
+            confirmBody = "Nova forgets this voiceprint. You'd need to record it again.",
+        )
     }
 }
 
 @Composable
 private fun TestResultView(result: VoiceCheck.TestOutcome, rejectBelow: Float) {
     when (result) {
-        is VoiceCheck.TestOutcome.Failed -> Text(result.message, color = Nova.danger, style = MaterialTheme.typography.bodyMedium)
+        is VoiceCheck.TestOutcome.Failed -> Text("Test failed: ${result.message}", color = Nova.danger, style = MaterialTheme.typography.bodyMedium)
         is VoiceCheck.TestOutcome.Done -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.enter(0)) {
             result.perProfile.forEach { (kind, score) -> ScoreBar(kind.title, score, rejectBelow) }
             val c = result.check
@@ -355,8 +381,8 @@ private fun ScoreBar(label: String, score: Float?, rejectBelow: Float) {
 @Composable
 private fun Notice(text: String, action: String, onAction: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.raised)
-            .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(16.dp),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Nova.raised)
+            .border(1.dp, Nova.line, MaterialTheme.shapes.medium).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text, style = MaterialTheme.typography.bodySmall, color = Nova.text)

@@ -7,9 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,7 +22,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -80,19 +75,20 @@ fun NovaSheet(
     }
 
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { appear.animateTo(1f, tween(380, easing = NovaEase)) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(Motion.ENTER, easing = Motion.EaseOut)) }
 
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = appear.value }
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Black.copy(alpha = 0.6f))))
+            // Scrim from Nova's own graphite, deepening toward the card along an eased curve.
+            .background(Brush.verticalGradient(*easedStops(Nova.scrim, from = 0.25f, to = 0.65f)))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Close Nova", onClick = onDismiss)
             .imePadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val shape = RoundedCornerShape(20.dp)
+        val shape = MaterialTheme.shapes.extraLarge
         Box(
             Modifier
                 .padding(8.dp)
@@ -105,7 +101,7 @@ fun NovaSheet(
         ) {
             AmbientBackground(state, Modifier.matchParentSize())
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.align(Alignment.CenterHorizontally).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Nova.lit))
+                Box(Modifier.align(Alignment.CenterHorizontally).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(Nova.textFaint.copy(alpha = 0.4f)))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VoiceOrb(state, 64.dp)
                     Column(Modifier.weight(1f)) {
@@ -122,8 +118,8 @@ fun NovaSheet(
                 PromptBar(prompt) { graph.pipeline.prompts.answer(it) }
                 sharedText?.let {
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Nova.surface)
-                            .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(12.dp),
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Nova.surface)
+                            .border(1.dp, Nova.line, MaterialTheme.shapes.medium).padding(12.dp),
                     ) {
                         Eyebrow("Shared")
                         Text(it.take(160), style = MaterialTheme.typography.bodySmall, color = Nova.textDim)
@@ -139,12 +135,7 @@ fun NovaSheet(
                             imeAction = ImeAction.Send,
                             onAction = ::send,
                         )
-                        FilledIconButton(
-                            onClick = ::send,
-                            modifier = Modifier.size(44.dp),
-                            shape = MaterialTheme.shapes.small,
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Nova.accent, contentColor = Nova.onAccent),
-                        ) { Icon(NovaIcons.Send, "Send", modifier = Modifier.size(20.dp)) }
+                        NovaIconButton(NovaIcons.Send, "Send", ::send)
                     }
                     LaunchedEffect(Unit) {
                         focus.requestFocus()

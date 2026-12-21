@@ -8,13 +8,15 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,8 +31,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,11 +46,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -84,7 +86,10 @@ fun ChatScreen(graph: AppGraph) {
 
         AnimatedContent(
             targetState = messages.isEmpty(),
-            transitionSpec = { (fadeIn(tween(400, easing = NovaEase)) + scaleIn(tween(400, easing = NovaEase), initialScale = 0.98f)) togetherWith fadeOut(tween(200)) },
+            transitionSpec = {
+                (fadeIn(tween(Motion.ENTER, easing = Motion.EaseOut)) + scaleIn(tween(Motion.ENTER, easing = Motion.EaseOut), initialScale = 0.98f)) togetherWith
+                    fadeOut(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut))
+            },
             modifier = Modifier.weight(1f),
             label = "chatBody",
         ) { empty ->
@@ -127,8 +132,8 @@ private fun TopStrip(mode: AudioMode, route: String, state: PipelineState) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
-            Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).background(Nova.raised)
-                .border(1.dp, Nova.line, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.weight(1f, fill = false).clip(MaterialTheme.shapes.extraSmall).background(Nova.raised)
+                .border(1.dp, Nova.line, MaterialTheme.shapes.extraSmall).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -136,13 +141,18 @@ private fun TopStrip(mode: AudioMode, route: String, state: PipelineState) {
             Text(route, style = MaterialTheme.typography.labelMedium, color = Nova.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.weight(1f))
-        AnimatedContent(state, transitionSpec = { fadeIn(tween(200, easing = NovaEase)) togetherWith fadeOut(tween(120)) }, label = "statePill") { s ->
+        AnimatedContent(
+            state,
+            transitionSpec = { fadeIn(tween(Motion.QUICK, easing = Motion.EaseOut)) togetherWith fadeOut(tween(Motion.exit(Motion.QUICK), easing = Motion.EaseOut)) },
+            label = "statePill",
+        ) { s ->
             StatusPill(s.label, s.accent(), live = s != PipelineState.STOPPED)
         }
     }
 }
 
 /** Empty conversation: the orb takes the stage. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Hero(state: PipelineState, wake: String, onSuggest: (String) -> Unit) {
     Column(
@@ -179,17 +189,21 @@ private fun Hero(state: PipelineState, wake: String, onSuggest: (String) -> Unit
         Spacer(Modifier.height(32.dp))
         Eyebrow("Try saying")
         Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp).enter(3),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // Chips wrap onto a second line rather than scrolling sideways.
+        FlowRow(
+            Modifier.widthIn(max = Measure.Prose).padding(horizontal = Measure.Gutter).enter(3),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
             SUGGESTIONS.forEach { s ->
+                val source = remember { MutableInteractionSource() }
                 SuggestionChip(
                     onClick = { onSuggest(s) },
                     label = { Text(s, style = MaterialTheme.typography.labelLarge) },
+                    modifier = Modifier.pressScale(source).focusRing(source, MaterialTheme.shapes.small),
                     shape = MaterialTheme.shapes.small,
                     colors = SuggestionChipDefaults.suggestionChipColors(containerColor = Nova.surface, labelColor = Nova.textDim),
                     border = SuggestionChipDefaults.suggestionChipBorder(enabled = true, borderColor = Nova.line),
+                    interactionSource = source,
                 )
             }
         }
@@ -216,7 +230,11 @@ private fun CompactStatus(state: PipelineState, wake: String) {
 /** What the recognizer hears right now, shown as a live caption. */
 @Composable
 private fun LiveCaption(partial: String?) {
-    AnimatedVisibility(partial != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+    AnimatedVisibility(
+        partial != null,
+        enter = expandVertically(tween(Motion.MENU, easing = Motion.EaseOut)) + fadeIn(tween(Motion.MENU, easing = Motion.EaseOut)),
+        exit = shrinkVertically(tween(Motion.exit(Motion.MENU), easing = Motion.EaseOut)) + fadeOut(tween(Motion.exit(Motion.MENU), easing = Motion.EaseOut)),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -235,21 +253,31 @@ private fun LiveCaption(partial: String?) {
 @Composable
 private fun Composer(text: String, onText: (String) -> Unit, onSend: () -> Unit, onTalk: () -> Unit, hearing: Boolean) {
     val typing = text.isNotBlank()
-    val ring by animateColorAsState(if (hearing) Nova.tide.copy(alpha = 0.6f) else Nova.line, tween(200, easing = NovaEase), label = "composerRing")
+    var focused by remember { mutableStateOf(false) }
+    // Hearing tints the edge tide; typing focus gives the same off-white ring as every other field.
+    val ring by animateColorAsState(
+        when {
+            hearing -> Nova.tide.copy(alpha = 0.6f)
+            focused -> Nova.focus
+            else -> Nova.line
+        },
+        tween(Motion.QUICK, easing = Motion.EaseOut), label = "composerRing",
+    )
+    val shape = MaterialTheme.shapes.large
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(Nova.surface)
-            .border(1.dp, ring, RoundedCornerShape(16.dp))
+            .border(1.dp, ring, shape)
             .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicTextField(
             value = text,
             onValueChange = onText,
-            modifier = Modifier.weight(1f).padding(vertical = 10.dp),
+            modifier = Modifier.weight(1f).padding(vertical = 10.dp).onFocusChanged { focused = it.isFocused },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Nova.text),
             cursorBrush = SolidColor(Nova.accent),
             maxLines = 4,
@@ -263,20 +291,16 @@ private fun Composer(text: String, onText: (String) -> Unit, onSend: () -> Unit,
             },
         )
         Spacer(Modifier.size(8.dp))
-        AnimatedContent(
-            typing,
-            transitionSpec = {
-                (scaleIn(tween(180, easing = NovaEase), initialScale = 0.9f) + fadeIn(tween(180))) togetherWith
-                    (scaleOut(tween(120), targetScale = 0.9f) + fadeOut(tween(120)))
-            },
-            label = "composerAction",
-        ) { isTyping ->
-            FilledIconButton(
-                onClick = { if (isTyping) onSend() else onTalk() },
-                modifier = Modifier.size(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Nova.accent, contentColor = Nova.onAccent),
-            ) {
+        // One button whose icon swaps (mic ↔ send); the button itself stays put.
+        val source = remember { MutableInteractionSource() }
+        FilledIconButton(
+            onClick = { if (typing) onSend() else onTalk() },
+            modifier = Modifier.size(Measure.Touch).pressScale(source).focusRing(source, MaterialTheme.shapes.medium),
+            shape = MaterialTheme.shapes.medium,
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Nova.accent, contentColor = Nova.onAccent),
+            interactionSource = source,
+        ) {
+            IconSwap(typing, label = "composerAction") { isTyping ->
                 Icon(if (isTyping) NovaIcons.Send else NovaIcons.Mic, if (isTyping) "Send" else "Talk", modifier = Modifier.size(20.dp))
             }
         }

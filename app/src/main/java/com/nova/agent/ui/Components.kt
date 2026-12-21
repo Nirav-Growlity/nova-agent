@@ -60,9 +60,9 @@ fun MessageRow(message: ChatMessage, modifier: Modifier = Modifier) {
             Column(horizontalAlignment = Alignment.End) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                        .clip(Bubble)
                         .background(Nova.raised)
-                        .border(1.dp, Nova.line, RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
+                        .border(1.dp, Nova.line, Bubble)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) { Text(message.text, style = MaterialTheme.typography.bodyMedium, color = Nova.text) }
                 message.channel?.let {
@@ -82,6 +82,8 @@ fun MessageRow(message: ChatMessage, modifier: Modifier = Modifier) {
         }
     }
 }
+
+private val Bubble = RoundedCornerShape(Radius.card, Radius.card, Radius.tail, Radius.card)
 
 @Composable
 private fun Trace(message: ChatMessage, modifier: Modifier) {
@@ -107,8 +109,9 @@ fun PromptBar(prompt: PendingPrompt?, onAnswer: (PromptAnswer) -> Unit) {
     if (prompt != null) last = prompt
     AnimatedVisibility(
         visible = prompt != null,
-        enter = slideInVertically(tween(320, easing = NovaEase)) { it / 4 } + fadeIn(tween(240)),
-        exit = slideOutVertically(tween(200)) { it / 4 } + fadeOut(tween(160)),
+        enter = slideInVertically(tween(Motion.ENTER, easing = Motion.EaseOut)) { it / 4 } + fadeIn(tween(Motion.ENTER, easing = Motion.EaseOut)),
+        exit = slideOutVertically(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut)) { it / 4 } +
+            fadeOut(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut)),
     ) {
         val p = last ?: return@AnimatedVisibility
         val accent = when (p) {

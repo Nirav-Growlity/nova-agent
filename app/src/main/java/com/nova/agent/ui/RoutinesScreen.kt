@@ -1,10 +1,12 @@
 package com.nova.agent.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +44,6 @@ fun RoutinesScreen(graph: AppGraph, onBack: () -> Unit, onRun: (Routine) -> Unit
     val scope = rememberCoroutineScope()
     val routines by graph.routines.all.collectAsState()
     var editing by remember { mutableStateOf<Routine?>(null) }
-    var confirmDelete by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     editing?.let { r ->
@@ -56,38 +57,42 @@ fun RoutinesScreen(graph: AppGraph, onBack: () -> Unit, onRun: (Routine) -> Unit
             "Steps that need a yes still ask, one by one.",
         trailing = { NovaButton("Done", onBack, tone = Tone.Ghost) },
     ) {
-        NovaButton(
+        // With no routines the empty state below offers this, so it isn't shown twice.
+        if (routines.isNotEmpty()) NovaButton(
             "New routine", { editing = Routine("", "", emptyList()) },
-            tone = Tone.Tonal, enabled = routines.size < RoutineRules.MAX_ROUTINES,
+            tone = Tone.Tonal, icon = NovaIcons.Plus, enabled = routines.size < RoutineRules.MAX_ROUTINES,
+            disabledReason = "You have the most routines Nova keeps (${RoutineRules.MAX_ROUTINES}). Delete one to add another.",
         )
         error?.let { Hint(it, Nova.danger) }
         if (routines.isEmpty()) {
             Panel(Modifier.enter(1)) {
-                Hint("No routines yet. For example \"good morning\": say my next alarm, then play my morning playlist.", Nova.textFaint)
+                EmptyState(
+                    NovaIcons.Layers,
+                    "No routines yet",
+                    "A routine is a list of steps you start by name. For example \"good morning\": say my next alarm, then play my morning playlist.",
+                    action = { NovaButton("New routine", { editing = Routine("", "", emptyList()) }, tone = Tone.Primary, icon = NovaIcons.Plus) },
+                )
             }
         }
         routines.forEachIndexed { i, r ->
             Panel(Modifier.enter(i + 1)) {
                 PanelTitle(r.name, NovaIcons.Layers)
                 r.steps.forEachIndexed { n, step -> Hint("${n + 1}. ${RoutineSteps.describe(step)}") }
-                if (confirmDelete == r.id) {
-                    Text("Delete \"${r.name}\"?", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NovaButton("Delete", {
-                            confirmDelete = null
-                            scope.launch {
-                                error = runCatching { graph.routines.delete(r.id) }.exceptionOrNull()?.let { it.message ?: "Couldn't delete the routine." }
-                            }
-                        }, tone = Tone.Danger, icon = NovaIcons.Trash)
-                        NovaButton("Cancel", { confirmDelete = null }, tone = Tone.Ghost)
-                    }
-                } else {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NovaButton("Run now", { onRun(r) }, tone = Tone.Tonal, icon = NovaIcons.Play)
-                        NovaButton("Edit", { editing = r }, tone = Tone.Ghost)
-                        NovaButton("Delete", { confirmDelete = r.id }, tone = Tone.Ghost)
-                    }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NovaButton("Run now", { onRun(r) }, tone = Tone.Tonal, icon = NovaIcons.Play)
+                    NovaButton("Edit", { editing = r }, tone = Tone.Ghost)
                 }
+                // Set apart from Run and Edit, and held: the steps go with it.
+                Hairline()
+                HoldButton(
+                    "Hold to delete", {
+                        scope.launch {
+                            error = runCatching { graph.routines.delete(r.id) }.exceptionOrNull()?.let { it.message ?: "Couldn't delete the routine." }
+                        }
+                    },
+                    confirmTitle = "Delete \"${r.name}\"",
+                    confirmBody = "Nova forgets this routine and its ${r.steps.size} ${if (r.steps.size == 1) "step" else "steps"}. This can't be undone.",
+                )
             }
         }
     }
@@ -106,8 +111,11 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
         trailing = { NovaButton("Cancel", onClose, tone = Tone.Ghost) },
     ) {
         Panel(Modifier.enter(1)) {
-            NovaField(name, { name = it }, "good morning", label = "Name, as you'll say it")
-            problems.filter { it.step == null }.forEach { Hint(it.message, Nova.danger) }
+            NovaField(
+                name, { name = it; problems = problems.filter { p -> p.step != null } }, "good morning",
+                label = "Name, as you'll say it",
+                error = problems.filter { it.step == null }.joinToString("\n") { it.message }.ifEmpty { null },
+            )
         }
 
         // Problems are by step number, so they are cleared whenever the steps change.
@@ -166,7 +174,9 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
                         onFailure = { problems = listOf(RoutineRules.Problem(null, it.message ?: "Couldn't save the routine.")) },
                     )
                 }
-            }, tone = Tone.Primary, icon = NovaIcons.Check, enabled = !saving && name.isNotBlank() && steps.isNotEmpty())
+            }, tone = Tone.Primary, icon = NovaIcons.Check, enabled = name.isNotBlank() && steps.isNotEmpty(),
+                busy = saving, busyLabel = "Checking…",
+                disabledReason = if (name.isBlank()) "Name the routine first" else "Add at least one step first")
             NovaButton("Cancel", onClose, tone = Tone.Ghost)
         }
         Hint("Nova checks apps and contacts when you save. Payment apps, passwords, PINs and phone numbers can't be in a routine.", Nova.textFaint)
@@ -175,8 +185,11 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
 
 @Composable
 private fun StepIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, rotation: Float, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick, enabled = enabled) {
-        Icon(icon, description, tint = if (enabled) Nova.textDim else Nova.line, modifier = Modifier.size(18.dp).rotate(rotation))
+    val source = remember { MutableInteractionSource() }
+    IconButton(
+        onClick, Modifier.pressScale(source).focusRing(source, CircleShape), enabled = enabled, interactionSource = source,
+    ) {
+        Icon(icon, description, tint = if (enabled) Nova.textDim else Nova.textFaint.copy(alpha = 0.4f), modifier = Modifier.size(18.dp).rotate(rotation))
     }
 }
 

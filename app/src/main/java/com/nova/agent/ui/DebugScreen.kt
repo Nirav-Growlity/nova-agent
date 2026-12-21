@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,22 +41,23 @@ fun DebugScreen(graph: AppGraph) {
     val events by graph.log.events.collectAsState()
     val time = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 72.dp).padding(start = Measure.Gutter, end = Measure.Gutter, top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Trace", style = MaterialTheme.typography.displaySmall, color = Nova.text)
                 Text("${events.size} events, newest first", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
             }
-            NovaButton("Clear", { graph.log.clear() }, tone = Tone.Ghost, enabled = events.isNotEmpty())
+            if (events.isNotEmpty()) NovaButton("Clear", { graph.log.clear() }, tone = Tone.Ghost, icon = NovaIcons.Trash)
         }
         if (events.isEmpty()) {
-            Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                IconChip(NovaIcons.Trace, 48.dp)
-                Text("Nothing yet", style = MaterialTheme.typography.titleLarge, color = Nova.text, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
-                Text("Transcripts, tool calls, policy verdicts and latencies show up here as Nova works",
-                    style = MaterialTheme.typography.bodySmall, color = Nova.textDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyState(
+                    NovaIcons.Trace,
+                    "Nothing traced yet",
+                    "Transcripts, tool calls, policy verdicts and latencies show up here as Nova works. Ask Nova something to see one.",
+                )
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = Measure.Gutter, end = Measure.Gutter, bottom = 16.dp)) {
                 // Key = position in the log (oldest = 0), so new events slide in on top without reusing keys.
                 itemsIndexed(events.asReversed(), key = { i, _ -> events.size - 1 - i }) { _, e ->
                     val c = color(e)
@@ -68,8 +69,8 @@ fun DebugScreen(graph: AppGraph) {
                         }
                         Column(
                             Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp)).background(Nova.surface)
-                                .border(1.dp, Nova.line, RoundedCornerShape(12.dp)).padding(12.dp),
+                                .clip(MaterialTheme.shapes.medium).background(Nova.surface)
+                                .border(1.dp, Nova.line, MaterialTheme.shapes.medium).padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
