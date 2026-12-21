@@ -39,6 +39,7 @@ object NovaIcons {
     val Whisper: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_wind)
     val Trash: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_trash_2)
     val Arrow: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_chevron_right)
+    val Plus: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_plus)
     val Play: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_play)
     val Stop: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_square)
     val Pointer: ImageVector @Composable get() = lucide(L.drawable.lucide_ic_pointer)

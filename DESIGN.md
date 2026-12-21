@@ -77,11 +77,7 @@ When one of these first appears, build it to this rule and add it to the kit:
 
 ## Known gaps
 
-- **Tab scroll position.** Switching tabs disposes the screen, so scroll position resets. The fix is a `rememberSaveableStateHolder` around the tab content in `MainActivity`. It waits until M6 merges, because M6 edits the same block.
-- **M6 screens** (`MemoryScreen`, `RoutinesScreen`, `SettingsScreen`) already pick up the new kit. They still need these changes:
-  - "Forget everything" and the routine delete should become `HoldButton`.
-  - Disabled Save buttons should pass `disabledReason`.
-  - Validation `problem` text should go through `NovaField(error = …)`.
+None open. Tab content sits in a `SaveableStateHolder`, so each tab keeps its scroll position and open sub-page when you switch tabs. Memory and Routines use `HoldButton`, `disabledReason` and `NovaField(error = …)`.
 
 ## Checklist
 

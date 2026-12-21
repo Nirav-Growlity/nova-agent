@@ -34,7 +34,6 @@ fun MemoryScreen(graph: AppGraph, onBack: () -> Unit) {
     val facts by graph.memory.all.collectAsState()
     var editing by remember { mutableStateOf<Fact?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Fact?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     fun write(change: suspend () -> Unit) = scope.launch {
@@ -90,18 +89,16 @@ fun MemoryScreen(graph: AppGraph, onBack: () -> Unit) {
         Panel(Modifier.enter(5)) {
             PanelTitle("Forget everything", NovaIcons.Trash)
             Hint("Deletes every place, person and preference above. Saved places in Settings, learned names and routines stay.")
-            if (!confirmClear) {
-                NovaButton("Forget everything", { confirmClear = true }, tone = Tone.Danger, enabled = facts.isNotEmpty())
-            } else {
-                Text(if (facts.size == 1) "Forget the one fact Nova remembers? This can't be undone." else "Forget all ${facts.size} facts? This can't be undone.", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NovaButton("Yes, forget everything", {
-                        confirmClear = false
-                        write { graph.memory.clear() }
-                    }, tone = Tone.Danger, icon = NovaIcons.Trash)
-                    NovaButton("Cancel", { confirmClear = false }, tone = Tone.Ghost)
-                }
-            }
+            // Can't be undone and takes every fact with it, so it's a press-and-hold.
+            HoldButton(
+                if (facts.size == 1) "Hold to forget 1 fact" else "Hold to forget all ${facts.size} facts",
+                { write { graph.memory.clear() } },
+                enabled = facts.isNotEmpty(),
+                disabledReason = "Nothing to forget yet",
+                confirmTitle = "Forget everything",
+                confirmBody = if (facts.size == 1) "Nova forgets the one fact it remembers. This can't be undone."
+                else "Nova forgets all ${facts.size} facts. This can't be undone.",
+            )
         }
     }
 }
@@ -124,15 +121,15 @@ private fun FactEditor(graph: AppGraph, editing: Fact?, onClose: () -> Unit) {
             Segmented(FactKind.entries, kind, { it.label.replaceFirstChar(Char::uppercase) }, { kind = it; problem = null })
         }
         when (kind) {
-            FactKind.PLACE -> NovaField(key, { key = it }, "gym, mom's house", label = "Name")
-            FactKind.PERSON -> NovaField(key, { key = it }, "mom, my boss", label = "Who")
+            FactKind.PLACE -> NovaField(key, { key = it; problem = null }, "gym, mom's house", label = "Name")
+            FactKind.PERSON -> NovaField(key, { key = it; problem = null }, "mom, my boss", label = "Who")
             FactKind.PREFERENCE -> {
                 Eyebrow("Preference")
                 Segmented(Preference.entries, preference, { it.label.replaceFirstChar(Char::uppercase) }, { preference = it; problem = null })
             }
         }
         NovaField(
-            value, { value = it },
+            value, { value = it; problem = null },
             placeholder = when (kind) {
                 FactKind.PLACE -> "Cult, HSR Layout, Bengaluru"
                 FactKind.PERSON -> "The contact's name, exactly as saved"
@@ -144,8 +141,9 @@ private fun FactEditor(graph: AppGraph, editing: Fact?, onClose: () -> Unit) {
                 }
             },
             label = if (kind == FactKind.PERSON) "Contact" else "Value",
+            // Most refusals are about the value (a number, a secret); the fix sits right under it.
+            error = problem,
         )
-        problem?.let { Hint(it, Nova.danger) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NovaButton("Save", {
                 scope.launch {
@@ -161,7 +159,13 @@ private fun FactEditor(graph: AppGraph, editing: Fact?, onClose: () -> Unit) {
                         }
                     }
                 }
-            }, tone = Tone.Primary, enabled = value.isNotBlank() && (kind == FactKind.PREFERENCE || key.isNotBlank()))
+            }, tone = Tone.Primary, enabled = value.isNotBlank() && (kind == FactKind.PREFERENCE || key.isNotBlank()),
+                disabledReason = when {
+                    kind == FactKind.PLACE && key.isBlank() -> "Name the place first"
+                    kind == FactKind.PERSON && key.isBlank() -> "Say who it is first"
+                    kind == FactKind.PERSON -> "Add the contact first"
+                    else -> "Fill in the value first"
+                })
             NovaButton("Cancel", onClose, tone = Tone.Ghost)
         }
     }

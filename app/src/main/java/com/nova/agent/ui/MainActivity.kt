@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             NovaTheme {
                 var tab by rememberSaveable { mutableIntStateOf(if (needsSetup()) SETUP_TAB else 0) }
+                // Each tab keeps its saveable state (scroll position, open sub-page) while you're on another tab.
+                val tabState = rememberSaveableStateHolder()
                 val state by g.pipeline.state.collectAsState()
                 Box(Modifier.fillMaxSize().background(Nova.night)) {
                     AmbientBackground(state)
@@ -62,12 +65,14 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.weight(1f),
                             label = "tabs",
                         ) { t ->
-                            when (t) {
-                                0 -> ChatScreen(g)
-                                1 -> VoiceScreen(g)
-                                2 -> SettingsScreen(g, openChat = { tab = 0 })
-                                3 -> DebugScreen(g)
-                                else -> SetupScreen(g)
+                            tabState.SaveableStateProvider(t) {
+                                when (t) {
+                                    0 -> ChatScreen(g)
+                                    1 -> VoiceScreen(g)
+                                    2 -> SettingsScreen(g, openChat = { tab = 0 })
+                                    3 -> DebugScreen(g)
+                                    else -> SetupScreen(g)
+                                }
                             }
                         }
                         Box {
