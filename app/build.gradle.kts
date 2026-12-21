@@ -11,8 +11,8 @@ android {
         applicationId = "com.nova.agent"
         minSdk = 33
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
         // The Nord 6 (and every phone Nova targets) is arm64. Dropping the other ABIs keeps the
         // native libraries of Porcupine, Eagle and sherpa-onnx/ONNX Runtime from tripling the APK.
         ndk { abiFilters += "arm64-v8a" }
