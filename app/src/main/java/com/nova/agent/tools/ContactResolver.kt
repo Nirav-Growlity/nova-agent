@@ -54,7 +54,10 @@ class ContactResolver(
     }
 
     /** Learned mishearings plus remembered people ("my boss" -> Rahul Verma); a remembered person wins. */
-    private fun aliases(): Map<String, String> = corrections.aliases(CorrectionKind.CONTACT) + memory.contactAliases()
+    private suspend fun aliases(): Map<String, String> {
+        memory.awaitLoaded()
+        return corrections.aliases(CorrectionKind.CONTACT) + memory.contactAliases()
+    }
 
     private fun pickNumber(contact: Contact, whichNumber: String?): Result =
         when (val choice = PhoneChoice.choose(contact.phones, whichNumber)) {

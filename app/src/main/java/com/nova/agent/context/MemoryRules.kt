@@ -24,41 +24,91 @@ object MemoryRules {
         data class Refuse(val why: String, val toUser: String) : Verdict()
     }
 
-    /** A run with this many digits is treated as a phone number. Indian PIN codes have 6. */
-    const val PHONE_DIGITS = 8
+    /** A run with this many digits is treated as a phone number (7: local landlines). Indian PIN codes have 6. */
+    const val PHONE_DIGITS = 7
 
     /**
      * Digits in any script (after NFKD) count as one number while they are joined only by spaces
      * (including no-break spaces), dashes of any kind, `. ( ) + / _`, invisible format characters,
      * or a comma directly between two digits ("98765,43210"). A comma followed by a space ends the
-     * run, so "12, MG Road, 560034" is an address, not a number.
+     * run, so "12, MG Road, 560034" is an address, not a number. A run of [PHONE_DIGITS] or more is a
+     * number unless it is shaped like something else ([isNotANumber]).
      */
     fun hasPhoneNumber(text: String): Boolean {
         val s = Normalizer.normalize(text, Normalizer.Form.NFKD)
-        var digits = 0
+        val groups = mutableListOf<StringBuilder>()
+        val seps = mutableListOf<StringBuilder>()
+        fun endRun(): Boolean {
+            val found = groups.sumOf { it.length } >= PHONE_DIGITS && !isNotANumber(groups.map { it.toString() }, seps.map { it.toString() })
+            groups.clear(); seps.clear()
+            return found
+        }
         for ((i, c) in s.withIndex()) {
             when {
-                c.isDigit() -> { digits++; if (digits >= PHONE_DIGITS) return true }
+                c.isDigit() -> {
+                    if (groups.isEmpty() || seps.size == groups.size) groups += StringBuilder()
+                    groups.last().append(Character.forDigit(Character.digit(c, 10), 10))
+                }
                 Character.getType(c) == Character.FORMAT.toInt() -> Unit // zero-width characters
-                digits > 0 && joinsDigits(c, s.getOrNull(i + 1)) -> Unit
-                else -> digits = 0
+                groups.isNotEmpty() && joinsDigits(c, s.getOrNull(i + 1)) -> {
+                    if (seps.size < groups.size) seps += StringBuilder()
+                    seps.last().append(c)
+                }
+                else -> if (groups.isNotEmpty() && endRun()) return true
             }
         }
-        return false
+        return groups.isNotEmpty() && endRun()
     }
 
     private fun joinsDigits(c: Char, next: Char?): Boolean =
         c.isWhitespace() || Character.isSpaceChar(c) || Character.getType(c) == Character.DASH_PUNCTUATION.toInt() ||
             c in ".()+/_" || (c == ',' && next?.isDigit() == true)
 
-    /** Words beyond the secret-field list that mark identity or banking numbers. Latin script only. */
+    /**
+     * Digit runs long enough to be a number that are really something else:
+     * - a house number of up to 3 digits, a comma, then a 6-digit PIN code ("12,560034"); a space
+     *   instead of the comma stays a number (it could be an 8-digit landline);
+     * - a date: d/m/yy(yy) with one separator, `/`, `.` or `-` ("15/1/2026");
+     * - an amount grouped by commas, Indian ("12,50,000") or Western ("1,234,567").
+     * [seps] may have one more entry than [groups] (joiners after the last digit), which is ignored.
+     */
+    private fun isNotANumber(groups: List<String>, seps: List<String>): Boolean {
+        val between = seps.take(groups.size - 1)
+        if (groups.size == 2 && between == listOf(",") && groups[0].length <= 3 && groups[1].length == 6 && groups[1][0] in '1'..'8') return true
+        if (groups.size == 3 && between.distinct().size == 1 && between[0].length == 1 && between[0][0] in "/.-" &&
+            groups[0].length in 1..2 && groups[1].length in 1..2 && groups[2].length in setOf(2, 4)
+        ) return true
+        if (groups.size >= 2 && between.all { it == "," }) {
+            val rest = groups.drop(1)
+            val indian = groups[0].length in 1..2 && rest.dropLast(1).all { it.length == 2 } && rest.last().length == 3
+            val western = groups[0].length in 1..3 && rest.all { it.length == 3 }
+            if (indian || western) return true
+        }
+        return false
+    }
+
+    /** Words beyond the secret-field list that mark identity or banking numbers. */
     private val moreSecrets = listOf(
         """\baadhaa?r\b""", """\bpan\s+(card|number|no)\b""", """\baccount\s+(number|no)\b""", """\bifsc\b""",
         """\b(api|access)\s+key\b""", """\btoken\b""", """\bsecret\b""",
+        // Romanised Hindi.
+        """\bkhata\s+(number|no|sankhya)\b""", """\bgupt\s*(code|ank|sankhya)\b""",
     ).map(::Regex)
 
-    fun hasSecret(text: String): Boolean =
-        PaymentDenylist.isSecretField(text) || PaymentDenylist.normalise(text).let { n -> moreSecrets.any { it.containsMatchIn(n) } }
+    /**
+     * Hindi identity and banking words, matched as whole words on the original script (normalise()
+     * keeps only Latin letters). आधार alone means "basis", so only with कार्ड / नंबर / संख्या.
+     */
+    private val hindiSecrets = listOf(
+        "आधार\\s*(कार्ड|नंबर|संख्या)", "पैन\\s*(कार्ड|नंबर)", "खाता\\s*(संख्या|नंबर)", "टोकन", "गुप्त\\s*(कोड|संख्या|अंक)?",
+    ).map { Regex("(?<![\\p{L}\\p{M}])(?:$it)(?![\\p{L}\\p{M}])") }
+
+    fun hasSecret(text: String): Boolean {
+        if (PaymentDenylist.isSecretField(text)) return true
+        if (PaymentDenylist.normalise(text).let { n -> moreSecrets.any { it.containsMatchIn(n) } }) return true
+        val nfc = Normalizer.normalize(text, Normalizer.Form.NFC)
+        return hindiSecrets.any { it.containsMatchIn(nfc) }
+    }
 
     fun isSafeText(text: String): Boolean = !hasPhoneNumber(text) && !hasSecret(text)
 

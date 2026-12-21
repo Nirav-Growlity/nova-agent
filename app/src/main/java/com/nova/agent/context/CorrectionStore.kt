@@ -1,18 +1,15 @@
 package com.nova.agent.context
 
-import android.content.Context
 import com.nova.agent.core.EventLog
 import com.nova.agent.core.Fuzzy
+import com.nova.agent.security.EncryptedListStore
 import com.nova.agent.security.KeystoreCipher
+import com.nova.agent.security.Sealer
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 enum class CorrectionKind { CONTACT, PLACE }
 
@@ -48,41 +45,36 @@ object Corrections {
 /**
  * Learned corrections, stored only on this phone and encrypted with their own Keystore key
  * (they reveal who the user talks to). Listed and deletable in Settings.
+ *
+ * Kept in an [EncryptedListStore]: right after a restart the file is still loading, so reads go
+ * through [aliases], which waits for it, and a correction learned before the load finishes is added
+ * to the loaded list instead of replacing the file. The file format is unchanged from v0.6 (the same
+ * Keystore key and sealed text).
  */
-class CorrectionStore(context: Context, scope: CoroutineScope, private val log: EventLog) {
-    private val file = File(context.filesDir, "memory/corrections.bin")
-    private val cipher = KeystoreCipher("nova_memory_v1")
-    private val lock = Mutex()
-    private val _all = MutableStateFlow<List<Correction>>(emptyList())
-    val all: StateFlow<List<Correction>> = _all
+class CorrectionStore(
+    dir: File,
+    scope: CoroutineScope,
+    log: EventLog,
+    sealer: Sealer = KeystoreCipher(KEY_ALIAS),
+    io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val store = EncryptedListStore(File(dir, FILE), sealer, scope, log, io, "Learned names", Corrections::encode, Corrections::decode)
+    val all: StateFlow<List<Correction>> = store.all
 
-    init {
-        scope.launch(Dispatchers.IO) {
-            lock.withLock {
-                _all.value = try {
-                    if (file.exists()) Corrections.decode(cipher.decrypt(file.readBytes()).decodeToString()) else emptyList()
-                } catch (e: Exception) {
-                    log.error("Learned names unreadable, starting fresh: ${e.javaClass.simpleName}")
-                    emptyList()
-                }
-            }
-        }
+    suspend fun awaitLoaded() = store.awaitLoaded()
+
+    /** compact(heard) -> meant for [kind], once the file has loaded. */
+    suspend fun aliases(kind: CorrectionKind): Map<String, String> {
+        store.awaitLoaded()
+        return Corrections.aliases(store.current, kind)
     }
 
-    fun aliases(kind: CorrectionKind): Map<String, String> = Corrections.aliases(_all.value, kind)
+    suspend fun add(correction: Correction) = store.update { Corrections.add(it, correction) }
 
-    suspend fun add(correction: Correction) = update { Corrections.add(it, correction) }
+    suspend fun remove(correction: Correction) = store.update { list -> list - correction }
 
-    suspend fun remove(correction: Correction) = update { list -> list - correction }
-
-    private suspend fun update(change: (List<Correction>) -> List<Correction>) = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val next = change(_all.value)
-            file.parentFile?.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeBytes(cipher.encrypt(Corrections.encode(next).encodeToByteArray()))
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
-            _all.value = next
-        }
+    companion object {
+        const val FILE = "memory/corrections.bin"
+        const val KEY_ALIAS = "nova_memory_v1"
     }
 }

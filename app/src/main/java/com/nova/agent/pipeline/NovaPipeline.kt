@@ -737,6 +737,7 @@ class NovaPipeline(
         // So the first request after start sees memory and routines, and its tools do too.
         memory.awaitLoaded()
         routines.awaitLoaded()
+        corrections.awaitLoaded()
         val ctx = TurnContext(
             channel = channel,
             audioMode = mode,

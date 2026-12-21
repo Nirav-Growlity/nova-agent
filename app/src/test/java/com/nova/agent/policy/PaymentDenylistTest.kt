@@ -60,6 +60,16 @@ class PaymentDenylistTest {
             .forEach { assertFalse("expected ordinary field: \"$it\"", PaymentDenylist.isSecretField(it)) }
     }
 
+    @Test fun `Hindi secret fields are detected`() {
+        listOf("पासवर्ड डालें", "ओटीपी दर्ज करें", "पिन", "यूपीआई पिन", "एमपिन", "सीवीवी", "कार्ड नंबर", "सत्यापन कोड", "पासकोड")
+            .forEach { assertTrue("expected secret field: \"$it\"", PaymentDenylist.isSecretField(it)) }
+    }
+
+    @Test fun `Hindi postal PIN code and ordinary Hindi fields are allowed`() {
+        listOf("पिन कोड", "पिनकोड", "नाम", "पता", "संदेश", "खोजें")
+            .forEach { assertFalse("expected ordinary field: \"$it\"", PaymentDenylist.isSecretField(it)) }
+    }
+
     @Test fun `irreversible UI words are sensitive`() {
         listOf("Send", "Post", "Share", "Delete", "Remove", "Book ride", "Submit", "Confirm", "Transfer",
             "Uninstall", "Accept", "Subscribe", "Follow", "Call", "send_button")

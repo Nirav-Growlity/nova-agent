@@ -14,6 +14,7 @@ import com.nova.agent.context.NotificationsSource
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.exec.ActionExecutor
 import com.nova.agent.exec.ActivityLauncher
+import com.nova.agent.exec.LaunchAcks
 import com.nova.agent.exec.Telephony
 import com.nova.agent.pipeline.NovaPipeline
 import com.nova.agent.policy.ActionPolicy
@@ -27,6 +28,7 @@ import com.nova.agent.tools.CallContactTool
 import com.nova.agent.tools.ContactResolver
 import com.nova.agent.tools.ForgetTool
 import com.nova.agent.tools.NextAlarmTool
+import com.nova.agent.routines.RoutineChecker
 import com.nova.agent.routines.RoutineRunner
 import com.nova.agent.routines.RoutineStore
 import com.nova.agent.routines.RunRoutineTool
@@ -82,14 +84,15 @@ class AppGraph(context: Context) {
 
     val installedApps = InstalledApps(app)
     val contacts = ContactsSource(app)
-    val corrections = CorrectionStore(app, scope, log)
+    val corrections = CorrectionStore(app.filesDir, scope, log)
     val memory = MemoryStore(app.filesDir, scope, log)
     val routines = RoutineStore(app.filesDir, scope, log)
     val places = PlacesSource(settings, memory)
     val phoneNotifications = NotificationsSource(app, installedApps)
 
     val policy = ActionPolicy()
-    val launcher = ActivityLauncher(app, lockState, notifications, log)
+    val launchAcks = LaunchAcks()
+    val launcher = ActivityLauncher(app, lockState, notifications, log, launchAcks)
     private val telephony = Telephony(app, log)
     private val contactResolver = ContactResolver(contacts, corrections, memory)
     val claude = ClaudeClients(secrets)
@@ -130,6 +133,7 @@ class AppGraph(context: Context) {
             RunRoutineTool(routines::routines, RoutineRunner(log)),
         )
     )
+    val routineChecker = RoutineChecker(routines, installedApps, contacts) { tools }
     val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
     val agent = ClaudeAgent(claude, tools, executor, log)
 

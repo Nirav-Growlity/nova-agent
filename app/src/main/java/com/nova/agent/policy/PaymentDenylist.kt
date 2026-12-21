@@ -82,6 +82,15 @@ object PaymentDenylist {
         """\bsecurity\s+code\b""",
     ).map(::Regex)
 
+    /**
+     * The same fields labelled in Hindi, matched as whole words on the original script (normalise()
+     * keeps only Latin letters). पिन कोड / पिनकोड (postal code) stays allowed, as in English.
+     */
+    private val hindiSecretFieldPatterns = listOf(
+        "पासवर्ड", "पासकोड", "ओटीपी", "सीवीवी", "एमपिन", "यूपीआई", "सत्यापन\\s*कोड", "सुरक्षा\\s*कोड", "कार्ड\\s*(नंबर|संख्या)",
+        "गुप्त\\s*(कोड|संख्या|अंक)", "पिन(?!\\s*कोड)",
+    ).map { Regex("(?<![\\p{L}\\p{M}])(?:$it)(?![\\p{L}\\p{M}])") }
+
     /** Taps on these are irreversible and need confirmation. */
     private val sensitiveUiWords = Regex(
         """\b(send|post|share|delete|remove|book|submit|confirm|transfer|uninstall|accept|subscribe|follow|call)\b"""
@@ -143,7 +152,9 @@ object PaymentDenylist {
     fun isSecretField(hint: String?): Boolean {
         if (hint.isNullOrBlank()) return false
         val normalised = normalise(hint)
-        return secretFieldPatterns.any { it.containsMatchIn(normalised) }
+        if (secretFieldPatterns.any { it.containsMatchIn(normalised) }) return true
+        val nfc = Normalizer.normalize(hint, Normalizer.Form.NFC)
+        return hindiSecretFieldPatterns.any { it.containsMatchIn(nfc) }
     }
 
     fun isSensitiveUiText(text: String?): Boolean =

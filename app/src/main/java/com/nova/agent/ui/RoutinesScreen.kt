@@ -26,7 +26,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nova.agent.core.AppGraph
 import com.nova.agent.routines.Routine
-import com.nova.agent.routines.RoutineEnv
 import com.nova.agent.routines.RoutineRules
 import com.nova.agent.routines.RoutineStep
 import com.nova.agent.routines.RoutineSteps
@@ -165,9 +164,7 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
             NovaButton("Save routine", {
                 saving = true
                 scope.launch {
-                    val contacts = graph.contacts.contacts()
-                    val env = RoutineEnv(graph.installedApps.list(), contacts.map { it.name }.distinct(), contacts.groupBy({ it.name }, { it.phones }).mapValues { (_, p) -> p.flatten() })
-                    val result = runCatching { graph.routines.save(original.copy(name = name, steps = steps.toList()), env) }
+                    val result = runCatching { graph.routineChecker.save(original.copy(name = name, steps = steps.toList())) }
                     saving = false
                     result.fold(
                         onSuccess = { found -> if (found.isEmpty()) onClose() else problems = found },

@@ -37,10 +37,41 @@ class MemoryRulesTest {
             assertFalse(text, MemoryRules.hasPhoneNumber(text))
     }
 
-    @Test fun `a house number right before a PIN code is a known false refusal`() {
-        // Accepted trade-off: 8 digits joined by a space look like a number. "12, 560034" is fine.
-        assertTrue(MemoryRules.hasPhoneNumber("12 560034"))
-        assertFalse(MemoryRules.hasPhoneNumber("12, 560034"))
+    @Test fun `a house number right before a PIN code is an address`() {
+        for (text in listOf("12, 560034", "12,560034", "No. 4,560102", "Flat 402,560102"))
+            assertFalse(text, MemoryRules.hasPhoneNumber(text))
+        // Still numbers: a space could be an 8-digit landline, and 10 digits is a mobile.
+        for (text in listOf("12 560034", "9845,012345", "1234,560034", "12,060034"))
+            assertTrue(text, MemoryRules.hasPhoneNumber(text))
+    }
+
+    @Test fun `7-digit local numbers are phone numbers`() {
+        for (text in listOf("2345678", "234 5678", "call 234-5678", "23456 78"))
+            assertTrue(text, MemoryRules.hasPhoneNumber(text))
+        for (text in listOf("560034", "123456", "Gate 3, Block 12"))
+            assertFalse(text, MemoryRules.hasPhoneNumber(text))
+    }
+
+    @Test fun `dates and grouped amounts are not phone numbers`() {
+        for (text in listOf("15/1/2026", "15/01/2026", "15.01.2026", "15-01-2026", "12,50,000", "1,00,00,000", "1,234,567", "budget 12,50,000 rupees"))
+            assertFalse(text, MemoryRules.hasPhoneNumber(text))
+        // Not date- or amount-shaped, so still numbers.
+        for (text in listOf("080-2345-6789", "98765,43210", "15/01/20261"))
+            assertTrue(text, MemoryRules.hasPhoneNumber(text))
+    }
+
+    @Test fun `Hindi secret words are secrets`() {
+        for (text in listOf(
+            "मेरा पासवर्ड hunter2", "बैंक का पिन 4321", "ओटीपी", "सीवीवी 123", "एमपिन", "यूपीआई पिन", "पासकोड",
+            "सत्यापन कोड", "कार्ड नंबर", "गुप्त कोड", "मेरा आधार नंबर", "आधार कार्ड", "पैन कार्ड", "खाता संख्या", "खाता नंबर",
+            "khata number", "gupt code",
+        )) assertTrue(text, MemoryRules.hasSecret(text))
+    }
+
+    @Test fun `ordinary Hindi words are not secrets`() {
+        // आधार alone means "basis"; पिन कोड is the postal code.
+        for (text in listOf("इसका आधार", "पिन कोड 560034", "पिनकोड", "मेरा जिम", "कल्ट, एचएसआर लेआउट"))
+            assertFalse(text, MemoryRules.hasSecret(text))
     }
 
     // --- secrets ---------------------------------------------------------------------------

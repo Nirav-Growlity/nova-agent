@@ -20,6 +20,7 @@ import com.nova.agent.policy.PaymentDenylist
  */
 data class RoutineEnv(
     val apps: List<LaunchableApp>?,
+    /** One entry per contact, not de-duplicated: two people with the same name appear twice. */
     val contactNames: List<String>?,
     /** Each contact's numbers, to check a text or call step can pick one without asking. */
     val phones: Map<String, List<PhoneNumber>>? = null,
@@ -99,9 +100,11 @@ object RoutineRules {
         }
         if (step.tool == "use_app" && PaymentDenylist.isPaymentUiText(args["task"])) problem(PAYMENT)
         // A step can't stop to ask which number, so a contact with several must say which one now.
+        // WhatsApp picks a mobile number when nothing is said, as send_whatsapp does.
         val contact = args["contact"]
         if (contact != null && spec.fields.any { it.key == "which_number" }) {
-            val choice = env.phones?.get(contact)?.let { PhoneChoice.choose(it, args["which_number"]) }
+            val which = args["which_number"]?.takeIf(String::isNotBlank) ?: if (step.tool == "send_whatsapp") "mobile" else null
+            val choice = env.phones?.get(contact)?.let { PhoneChoice.choose(it, which) }
             when (choice) {
                 is PhoneChoice.Result.Several ->
                     problem("$contact has more than one number (${choice.labels.joinToString(", ")}). Fill in which one.")
@@ -135,18 +138,30 @@ object RoutineRules {
         }
     }
 
-    /** The contact's exact name, or null unless exactly one contact matches clearly. */
+    /**
+     * The contact's exact name, or null unless exactly one contact matches clearly. [names] has one
+     * entry per contact, so two people with the same name appear twice and are refused: a step
+     * can't stop to ask which of them.
+     */
     private fun contact(query: String, names: List<String>?): String? {
         if (names == null) return query
         val usable = names.filterNot(ContactsSource::looksLikeNumber)
-        return (NameMatcher.match(query, usable, { it }) as? NameMatch.Unique)?.match?.name
+        val name = (NameMatcher.match(query, usable, { it }) as? NameMatch.Unique)?.match?.name ?: return null
+        return name.takeIf { n -> usable.count { it == n } == 1 }
     }
 
-    private fun contactProblem(query: String, names: List<String>?): String =
-        when (val m = NameMatcher.match(query, names.orEmpty().filterNot(ContactsSource::looksLikeNumber), { it })) {
-            is NameMatch.Unsure -> "Not sure which contact: ${m.candidates.joinToString(", ") { it.name }}. Use the full name."
+    private fun contactProblem(query: String, names: List<String>?): String {
+        val usable = names.orEmpty().filterNot(ContactsSource::looksLikeNumber)
+        return when (val m = NameMatcher.match(query, usable, { it })) {
+            is NameMatch.Unique -> namesake(m.match.name)
+            is NameMatch.Unsure if m.candidates.map { it.name }.distinct().size == 1 -> namesake(m.candidates.first().name)
+            is NameMatch.Unsure -> "Not sure which contact: ${m.candidates.map { it.name }.distinct().joinToString(", ")}. Use the full name."
             else -> "No contact matches \"$query\"."
         }
+    }
+
+    private fun namesake(name: String) =
+        "Two contacts are named $name, so Nova can't tell them apart. Rename one of them in Contacts."
 
     const val NO_SECRETS = "Phone numbers, PINs and passwords can't be in a routine."
     const val PAYMENT = "That's a payment step; routines can't pay."

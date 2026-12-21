@@ -32,6 +32,10 @@ class SendWhatsAppTool(
             "The message exactly as the user dictated it, with only punctuation and capitalisation fixed. " +
                 "Never add, drop or reword anything."
         ),
+        ToolSchema.string(
+            "which_number",
+            "Number label if the user named one or answered which (mobile 2, work), otherwise an empty string.",
+        ),
     )
 
     override suspend fun plan(input: ToolInput): ToolPlan {
@@ -39,8 +43,8 @@ class SendWhatsAppTool(
         val message = input.string("message") ?: return error("message is empty; ask the user what to say")
         val pkg = WHATSAPP_PACKAGES.firstOrNull(apps::isInstalled)
             ?: return error("WhatsApp isn't installed on this phone.")
-        // WhatsApp numbers are mobiles: prefer one when the contact has several.
-        val found = when (val r = resolver.resolve(query, "mobile")) {
+        // WhatsApp numbers are mobiles: prefer one when the contact has several and none was named.
+        val found = when (val r = resolver.resolve(query, input.string("which_number") ?: "mobile")) {
             is ContactResolver.Result.Reply -> return ToolPlan.Answer(r.outcome)
             is ContactResolver.Result.Found -> r
         }

@@ -65,6 +65,7 @@ object RoutineSteps {
         StepSpec("send_whatsapp", "WhatsApp message", listOf(
             StepField("contact", "Contact", StepField.Kind.CONTACT),
             StepField("message", "Message", StepField.Kind.LONG_TEXT, maxLength = 500),
+            StepField("which_number", "Which number (e.g. mobile 2)", StepField.Kind.TEXT, required = false),
         )),
         StepSpec("use_app", "Do something in an app", listOf(
             StepField("app_name", "App", StepField.Kind.APP),

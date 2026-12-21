@@ -142,4 +142,35 @@ class RoutineRulesTest {
         val noNumber = RoutineEnv(apps, contacts, phones + ("Rahul Verma" to emptyList()))
         assertEquals("Rahul Verma has no phone number.", problems(Routine("r", "Call", listOf(step("call_contact", "contact" to "Rahul Verma"))), e = noNumber).single().message)
     }
+    @Test fun `a WhatsApp step to a contact with two mobile numbers must say which one`() {
+        val phones = mapOf(
+            "Shruti Rao" to listOf(PhoneNumber("98450 11111", "Mobile", false), PhoneNumber("98450 22222", "Mobile", false)),
+            "Rahul Verma" to listOf(PhoneNumber("98450 44444", "Mobile", false), PhoneNumber("080 2222 3333", "Work", false)),
+        )
+        val e = RoutineEnv(apps, contacts, phones)
+        val wa = Routine("r", "Reached", listOf(step("send_whatsapp", "contact" to "Shruti Rao", "message" to "reached")))
+        val p = problems(wa, e = e).single()
+        assertTrue(p.message, p.message.contains("Mobile 1, Mobile 2"))
+        assertTrue("never digits besides the labels", p.message.replace("Mobile 1", "").replace("Mobile 2", "").none { it.isDigit() })
+        val picked = wa.copy(steps = listOf(wa.steps[0].copy(args = wa.steps[0].args + ("which_number" to "Mobile 2"))))
+        assertEquals("Mobile 2", valid2(picked, e).steps.single().args["which_number"])
+        // WhatsApp prefers the mobile, so one mobile plus a work number needs no choice.
+        valid2(Routine("r", "Reached", listOf(step("send_whatsapp", "contact" to "Rahul Verma", "message" to "reached"))), e)
+    }
+
+    @Test fun `two contacts with the same name are refused at save time`() {
+        val e = RoutineEnv(apps, listOf("Shruti Rao", "Shruti Rao", "Rahul Verma"))
+        for (tool in listOf("call_contact", "send_sms", "send_whatsapp")) {
+            val args = arrayOf("contact" to "Shruti Rao", "message" to "hi")
+            val p = problems(Routine("r", "Hello", listOf(step(tool, *args))), e = e).single()
+            assertTrue(p.message, p.message.contains("Two contacts are named Shruti Rao"))
+        }
+        valid2(Routine("r", "Hello", listOf(step("call_contact", "contact" to "Rahul Verma"))), e)
+    }
+
+    private fun valid2(r: Routine, e: RoutineEnv): Routine {
+        val v = RoutineRules.validate(r, emptyList(), e)
+        assertTrue("expected valid, got $v", v is RoutineRules.Result.Valid)
+        return (v as RoutineRules.Result.Valid).routine
+    }
 }
