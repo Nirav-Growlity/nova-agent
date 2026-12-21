@@ -97,8 +97,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isResumed = true
         // The microphone service may only start while Nova is on screen (Android 14+), so this
         // is where it (re)starts, including after "tap to resume".
+        // Location permission may have changed in Android settings: place triggers follow it.
+        graph.rearmPlaces("resume")
         val resumeRequested = intent?.action == ACTION_START_LISTENING
         intent?.action = null
         if (!micGranted()) return
@@ -107,6 +110,11 @@ class MainActivity : ComponentActivity() {
             if (resumeRequested) VoiceService.setListening(this@MainActivity, true)
             else if (enabled) VoiceService.start(this@MainActivity)
         }
+    }
+
+    override fun onPause() {
+        isResumed = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -127,6 +135,10 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_START_LISTENING = "com.nova.agent.action.START_LISTENING"
         const val ACTION_OPEN_CHAT = "com.nova.agent.action.OPEN_CHAT"
+
+        /** Nova's main screen is in front (a routine's tap run waits for it). */
+        @Volatile var isResumed = false
+            private set
         private const val SETUP_TAB = 4
     }
 }

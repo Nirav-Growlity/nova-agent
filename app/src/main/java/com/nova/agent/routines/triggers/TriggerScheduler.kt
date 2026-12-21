@@ -95,12 +95,17 @@ class TriggerScheduler(
         state.save(after)
         // Armed before anything is posted: a slow or killed post can't leave Nova without its next alarm.
         val armed = nextAt
-        if (armed == null) {
-            alarm.cancel()
-            log.info("TRIGGER nothing armed ($reason)")
-        } else {
-            alarm.set(armed, exact)
-            log.info("TRIGGER armed for ${describe(armed, z)}${if (exact) "" else ", inexact"} ($reason)")
+        try {
+            if (armed == null) {
+                alarm.cancel()
+                log.info("TRIGGER nothing armed ($reason)")
+            } else {
+                alarm.set(armed, exact)
+                log.info("TRIGGER armed for ${describe(armed, z)}${if (exact) "" else ", inexact"} ($reason)")
+            }
+        } catch (e: Exception) {
+            // The due routines are already marked handled: they must still be posted.
+            log.error("TRIGGER couldn't set the alarm (${e.javaClass.simpleName})")
         }
         for (r in due) {
             log.info("TRIGGER \"${r.name}\" fired ($reason)")

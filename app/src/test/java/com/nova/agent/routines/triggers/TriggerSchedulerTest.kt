@@ -223,6 +223,20 @@ class TriggerSchedulerTest {
         assertEquals(millis(2026, 12, 22, 7, 0), armedWhenFired)
     }
 
+    @Test fun `a failing alarm doesn't lose the due posts`() = runTest {
+        routines += morning()
+        val broken = object : AlarmPort {
+            override val canExact = true
+            override fun set(atMillis: Long, exact: Boolean) = error("alarm service died")
+            override fun cancel() = Unit
+        }
+        val s = TriggerScheduler({ routines.toList() }, broken, state, { fired += it.name }, { now }, { zone }, EventLog())
+        s.rearm("saved")
+        now = millis(2026, 12, 21, 7, 0) + 1_000
+        s.rearm("alarm")
+        assertEquals(listOf("Good morning"), fired)
+    }
+
     @Test fun `one failing post doesn't stop the others`() = runTest {
         routines += morning()
         routines += morning(id = "r2", name = "Also")

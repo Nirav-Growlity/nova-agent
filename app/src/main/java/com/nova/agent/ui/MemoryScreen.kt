@@ -88,11 +88,11 @@ fun MemoryScreen(graph: AppGraph, onBack: () -> Unit) {
 
         Panel(Modifier.enter(5)) {
             PanelTitle("Forget everything", NovaIcons.Trash)
-            Hint("Deletes every place, person and preference above. Saved places in Settings, learned names and routines stay.")
+            Hint("Deletes every place, person and preference above, and where you set places to be for routines. Saved places in Settings, learned names and routines stay.")
             // Can't be undone and takes every fact with it, so it's a press-and-hold.
             HoldButton(
                 if (facts.size == 1) "Hold to forget 1 fact" else "Hold to forget all ${facts.size} facts",
-                { write { graph.memory.clear() } },
+                { write { graph.memory.clear(); graph.pins.clear() } },
                 enabled = facts.isNotEmpty(),
                 disabledReason = "Nothing to forget yet",
                 confirmTitle = "Forget everything",

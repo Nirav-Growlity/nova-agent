@@ -93,6 +93,11 @@ class CreateRoutineToolTest {
         )
     }
 
+    @Test fun `WhatsApp's default mobile number is said, not left out`() {
+        val step = RoutineStep("send_whatsapp", mapOf("contact" to "Priya Sharma", "message" to "hi"))
+        assertEquals("WhatsApp message: Priya Sharma, hi (which number: mobile)", RoutineSteps.readBack(step))
+    }
+
     @Test fun `nothing is saved until the user says yes`() = runTest {
         val no = run(goodNight, User(yes = false))
         assertEquals(OutcomeStatus.DECLINED, no.status)

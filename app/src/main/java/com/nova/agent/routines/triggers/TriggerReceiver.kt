@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Re-arms time triggers (and fires the due ones) on the trigger alarm, after a reboot or an app
- * update (both clear alarms), when the time or time zone changes, and when the user grants or
+ * update (both clear alarms; place triggers are re-added then too), when the time or time zone changes, and when the user grants or
  * revokes "Alarms & reminders". Not exported: only the system and Nova's own alarm reach it, and
  * any other action is ignored.
  */
@@ -19,6 +19,7 @@ class TriggerReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val graph = context.graph
         graph.scope.launch {
+            graph.rearmPlaces(reason, force = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
             try {
                 graph.triggers.rearm(reason)
             } catch (e: Exception) {

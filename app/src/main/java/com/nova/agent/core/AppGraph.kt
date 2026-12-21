@@ -33,6 +33,12 @@ import com.nova.agent.routines.Routine
 import com.nova.agent.routines.CreateRoutineTool
 import com.nova.agent.routines.RoutineChecker
 import com.nova.agent.routines.triggers.AndroidAlarm
+import com.nova.agent.routines.triggers.AndroidFences
+import com.nova.agent.routines.triggers.FencePrefs
+import com.nova.agent.routines.triggers.FenceScheduler
+import com.nova.agent.routines.triggers.Locator
+import com.nova.agent.routines.triggers.PlacePinStore
+import com.nova.agent.routines.triggers.PlacePins
 import com.nova.agent.routines.triggers.ReadyTokens
 import com.nova.agent.routines.triggers.TriggerFire
 import com.nova.agent.routines.triggers.TriggerPrefs
@@ -68,6 +74,7 @@ import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
@@ -150,7 +157,13 @@ class AppGraph(context: Context) {
             ),
         )
     )
-    val routineChecker: RoutineChecker = RoutineChecker(routines, installedApps, contacts) { tools }
+    val pins = PlacePinStore(app.filesDir, scope, log)
+    val locator = Locator(app)
+    val routineChecker: RoutineChecker = RoutineChecker(
+        routines, installedApps, contacts, { tools },
+        places = { memory.awaitLoaded(); memory.places().map { it.name } },
+        pinned = { pins.awaitLoaded(); PlacePins.prune(pins.pins(), memory.places()).map { it.placeKey }.toSet() },
+    )
     val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
     val agent = ClaudeAgent(claude, tools, executor, log)
 
@@ -200,6 +213,32 @@ class AppGraph(context: Context) {
         zone = ZoneId::systemDefault,
         log = log,
     )
+    /** Arrival and leaving triggers: framework proximity alerts at pinned places. */
+    val fences = FenceScheduler(
+        routines = { routines.awaitLoaded(); routines.routines() },
+        places = { memory.awaitLoaded(); memory.places() },
+        pins = { pins.awaitLoaded(); pins.pins() },
+        port = AndroidFences(app, locator, log),
+        state = FencePrefs(app),
+        allowed = { locator.hasFine && locator.hasBackground },
+        insideNow = locator::insideNow,
+        fire = ::onTriggerFired,
+        clock = System::currentTimeMillis,
+        log = log,
+    )
+
+    /** Re-arms place triggers; [force] after a reboot or an app update, which clear them. */
+    fun rearmPlaces(reason: String, force: Boolean = false) {
+        scope.launch {
+            try {
+                fences.rearm(reason, force)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                log.error("TRIGGER place re-arm failed (${e.javaClass.simpleName})")
+            }
+        }
+    }
+
     private val unattended = UnattendedRun(executor, RoutineRunner(log)) {
         PolicyContext(
             channel = InputChannel.CHAT,
@@ -276,6 +315,16 @@ class AppGraph(context: Context) {
                     log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
                 }
                 reason = "routine change"
+            }
+        }
+        // Place triggers follow routines, memory (a place forgotten or moved) and pins.
+        scope.launch {
+            routines.awaitLoaded(); memory.awaitLoaded(); pins.awaitLoaded()
+            var reason = "app start"
+            combine(routines.all, memory.all, pins.all) { _, _, _ -> }.collect {
+                runCatching { pins.prune(memory.places()) }
+                rearmPlaces(reason)
+                reason = "change"
             }
         }
     }

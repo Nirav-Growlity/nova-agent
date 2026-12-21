@@ -117,6 +117,7 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
         })
     }
     var triggerValid by remember(original) { mutableStateOf(true) }
+    val passedOnce = original.trigger != null && trigger == null
 
     ScreenColumn(
         title = if (original.id.isBlank()) "New routine" else "Edit routine",
@@ -173,6 +174,7 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
             }
         }
 
+        if (passedOnce) Hint("This routine's one-time start has passed, so saving removes it. Set a new time below.", Nova.textFaint)
         RoutineTriggerSection(
             graph, trigger, steps.toList(), problems.filter { it.trigger }.map { it.message },
             onChange = { trigger = it; problems = problems.filter { p -> !p.trigger } },

@@ -74,8 +74,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import com.nova.agent.routines.RunRoutineTool
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -436,7 +434,7 @@ class NovaPipeline(
             // The tap also opens Chat; wait for it to be on screen, or a step that opens an app
             // would count as a background start and turn into a "tap to open" notification.
             withTimeoutOrNull(VISIBLE_WAIT_MS) {
-                while (!ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) delay(50)
+                while (!com.nova.agent.ui.MainActivity.isResumed) delay(50)
             }
             runExclusive(locked = true, keepMic = false, heldForWake = false) { routineRun(routine.id, routine.name) }
         }
@@ -983,7 +981,7 @@ class NovaPipeline(
         private const val CONTACTS_IN_CONTEXT = 200
         private val LOCAL_TIME = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm", Locale.ENGLISH)
         private const val LOCK_WAIT_MS = 1_500L
-        private const val VISIBLE_WAIT_MS = 2_000L
+        private const val VISIBLE_WAIT_MS = 3_000L
         /** 20 s at 16 kHz: longer than the recognizer's max utterance. */
         private const val MAX_UTTERANCE_SAMPLES = 16_000 * 20
         /** 2 s of pre-roll: the wake phrase plus a little background before it. */

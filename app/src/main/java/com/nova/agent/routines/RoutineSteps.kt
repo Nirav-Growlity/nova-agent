@@ -100,7 +100,10 @@ object RoutineSteps {
             else -> describe(step)
         }
         val extras = spec.fields.filter { !it.required }.mapNotNull { f ->
-            val v = step.args[f.key]?.takeIf { it.isNotBlank() && it != f.default } ?: return@mapNotNull null
+            // send_whatsapp picks a mobile number when none is said; say so rather than leave it unsaid.
+            val raw = step.args[f.key]?.takeIf { it.isNotBlank() }
+                ?: if (step.tool == "send_whatsapp" && f.key == "which_number") "mobile" else null
+            val v = raw?.takeIf { it != f.default } ?: return@mapNotNull null
             val shown = if (f.kind == StepField.Kind.CHOICE) MusicApp.entries.firstOrNull { it.key == v }?.label ?: v.replace('_', ' ') else v
             "${f.label.substringBefore(" (").lowercase()}: $shown"
         }

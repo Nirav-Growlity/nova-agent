@@ -16,6 +16,10 @@ class RoutineChecker(
     private val contacts: ContactsSource,
     /** Lazy: create_routine is itself one of the tools. */
     private val tools: () -> ToolRegistry,
+    /** Remembered place names (memory), for arrival and leaving triggers. */
+    private val places: suspend () -> List<String> = { emptyList() },
+    /** Places whose location is set (Facts.matchKey of the name). */
+    private val pinned: suspend () -> Set<String> = { emptySet() },
 ) {
     suspend fun env(): RoutineEnv {
         val all = contacts.contacts()
@@ -25,9 +29,8 @@ class RoutineChecker(
             contactNames = all.map { it.name },
             phones = all.groupBy({ it.name }, { it.phones }).mapValues { (_, p) -> p.flatten() },
             savingAt = ZonedDateTime.now(),
-            // Arrival and leaving triggers need a pinned place; none can be pinned yet.
-            places = emptyList(),
-            pinnedPlaces = emptySet(),
+            places = places(),
+            pinnedPlaces = pinned(),
         )
     }
 
