@@ -3,6 +3,7 @@ package com.nova.agent.screen
 import com.nova.agent.policy.ActionTier
 import com.nova.agent.tools.NovaTool
 import com.nova.agent.tools.ToolInput
+import com.nova.agent.tools.OutcomeStatus
 import com.nova.agent.tools.ToolOutcome
 import com.nova.agent.tools.ToolPlan
 import com.nova.agent.tools.ToolSchema
@@ -29,6 +30,7 @@ class ScreenTask(val driver: ScreenDriver, val onStatus: (String) -> Unit) {
                     "Nova must not read or use it. Stop and tell the user: \"That's a payment step, over to you.\"" +
                     if (why.contains("system")) " (For a permission or system screen say instead: \"That's a permission or system screen, over to you.\")" else "",
                 isError = true,
+                status = OutcomeStatus.FORBIDDEN,
             )
         }
         val hint = snap.unhelpfulReason?.let { "\nThe element list isn't useful here; call look_at_screen to see a screenshot." }.orEmpty()
@@ -39,7 +41,7 @@ class ScreenTask(val driver: ScreenDriver, val onStatus: (String) -> Unit) {
         val snap = driver.snapshot()
         snapshot = snap
         ScreenRequests.readRefusal(snap.packageName, snap.appLabel)?.let { why ->
-            return ToolOutcome("REFUSED by the phone's safety policy: $why. Stop and hand over to the user.", isError = true)
+            return ToolOutcome("REFUSED by the phone's safety policy: $why. Stop and hand over to the user.", isError = true, status = OutcomeStatus.FORBIDDEN)
         }
         val result = driver.screenshot()
         val shot = result.getOrElse { e ->

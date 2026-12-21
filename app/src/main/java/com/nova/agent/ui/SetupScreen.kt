@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.nova.agent.assistant.AssistantRole
 import com.nova.agent.core.AppGraph
 import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.VoiceService
@@ -63,6 +64,8 @@ fun SetupScreen(graph: AppGraph) {
     val notifAccess = remember(refresh) { graph.phoneNotifications.isGranted() }
     val a11yOn = remember(refresh) { NovaAccessibilityService.isEnabled(context) }
     val a11yConnected by NovaAccessibilityService.instance.collectAsState()
+    val assistantAvailable = remember(refresh) { AssistantRole.isAvailable(context) }
+    val isAssistant = remember(refresh) { AssistantRole.isHeld(context) }
     val permOk = permissions.map { granted(context, it) }
     val checks = permOk + listOf(
         nm.canUseFullScreenIntent(),
@@ -187,6 +190,30 @@ fun SetupScreen(graph: AppGraph) {
                     open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 }, tone = Tone.Ghost, icon = NovaIcons.Arrow)
             }
+        }
+
+        // Optional, so it isn't counted in the progress ring.
+        if (assistantAvailable) Step(9, "Default assistant (optional)", NovaIcons.Spark, null) {
+            CheckRow("Nova is the default assistant", isAssistant, if (isAssistant) "On" else "Off. Nova works fully without it")
+            Hint(
+                "Pick Nova as the phone's digital assistant app and the assistant gesture (long-press home or power, or a " +
+                    "corner swipe) starts Nova listening. Android also lets the assistant open apps from the background, " +
+                    "so step 2 matters less.",
+            )
+            Hint(
+                "The trade-off: it replaces Google Assistant or Gemini, so \"Hey Google\" and their gesture stop working. " +
+                    "Nova never reads the screen when you make the gesture. Android also makes the assistant provide speech " +
+                    "recognition for other apps; Nova passes those requests to another recognizer on the phone (Google's when installed) and keeps nothing.",
+            )
+            NovaButton(
+                if (isAssistant) "Change the assistant app" else "Choose Nova as the assistant",
+                { AssistantRole.openSettings(context) },
+                tone = Tone.Tonal,
+            )
+            Hint(
+                "Pick Nova in the list (on some phones, open Digital assistant app first). Leave \"Use screen and app data\" " +
+                    "off; Nova doesn't use it. To undo, pick your old assistant there.",
+            )
         }
     }
 }

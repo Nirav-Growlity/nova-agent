@@ -2,7 +2,11 @@ package com.nova.agent.agent
 
 import com.nova.agent.audio.AudioMode
 import com.nova.agent.context.Correction
+import com.nova.agent.context.MemoryContext
+import com.nova.agent.context.MemorySelection
+import com.nova.agent.context.Preference
 import com.nova.agent.context.SavedPlace
+import com.nova.agent.core.ContextText
 import com.nova.agent.core.InputChannel
 import com.nova.agent.voice.stt.Hypothesis
 
@@ -38,6 +42,12 @@ data class TurnContext(
     /** Names learned from the user's corrections. */
     val learned: List<Correction>,
     val apps: List<String>,
+    /** Remembered facts picked for this request (M6): never the whole store. */
+    val memory: MemorySelection = MemorySelection(),
+    /** The user's quiet hours are on right now. */
+    val quietHoursNow: Boolean = false,
+    /** Names of the user's routines (never their steps). */
+    val routines: List<String> = emptyList(),
 )
 
 object UserTurn {
@@ -59,12 +69,14 @@ object UserTurn {
             }
         )
         appendLine("local_time: ${ctx.localTime}")
-        appendLine("saved_places: " + ctx.places.joinToString("; ") { "${it.name} = ${it.address}" }.ifEmpty { "none" })
-        appendLine("contacts: " + ctx.contacts.joinToString(", ").ifEmpty { "none available" })
+        appendLine("saved_places: " + ctx.places.joinToString("; ") { "${c(it.name)} = ${c(it.address)}" }.ifEmpty { "none" })
+        appendLine("contacts: " + ctx.contacts.joinToString(", ") { c(it) }.ifEmpty { "none available" })
         if (ctx.learned.isNotEmpty()) {
-            appendLine("learned_names: " + ctx.learned.joinToString("; ") { "\"${it.heard}\" = ${it.meant}" })
+            appendLine("learned_names: " + ctx.learned.joinToString("; ") { "\"${c(it.heard)}\" = ${c(it.meant)}" })
         }
-        appendLine("installed_apps: " + ctx.apps.joinToString(", "))
+        memory(ctx.memory, ctx.quietHoursNow)
+        if (ctx.routines.isNotEmpty()) appendLine("routines: " + ctx.routines.joinToString("; ") { c(it) })
+        appendLine("installed_apps: " + ctx.apps.joinToString(", ") { c(it) })
         appendLine("</context>")
         when (input) {
             is UserInput.Speech -> {
@@ -83,6 +95,24 @@ object UserTurn {
             }
         }
     }
+
+    /** Remembered facts (already selected, checked and cleaned by MemoryContext). */
+    private fun StringBuilder.memory(m: MemorySelection, quietNow: Boolean) {
+        if (m.places.isNotEmpty()) appendLine("remembered_places: " + m.places.joinToString(MemoryContext.SEPARATOR, transform = MemoryContext::line))
+        if (m.people.isNotEmpty()) appendLine("remembered_people: " + m.people.joinToString(MemoryContext.SEPARATOR, transform = MemoryContext::line))
+        if (m.preferences.isNotEmpty()) {
+            appendLine("preferences: " + m.preferences.joinToString(MemoryContext.SEPARATOR) { f ->
+                val label = Preference.of(f.key)?.label ?: f.key
+                if (f.key == Preference.QUIET_HOURS.key) "$label = ${f.value} (${if (quietNow) "now" else "not now"})" else "$label = ${f.value}"
+            })
+        }
+        if (m.notShown > 0) appendLine("memory_not_shown: ${m.notShown} (call recall to see them)")
+    }
+
+    /** Stored or third-party text can't close the block or add lines. */
+    private fun c(text: String) = ContextText.clean(text, MAX_ITEM)
+
+    private const val MAX_ITEM = 200
 
     fun renderSpeechAnswer(hypotheses: List<Hypothesis>): String =
         if (hypotheses.size == 1) "\"${hypotheses[0].text}\""

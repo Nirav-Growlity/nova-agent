@@ -4,12 +4,15 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.nova.agent.assistant.AssistantRole
+import com.nova.agent.assistant.NovaInteractionService
 import com.nova.agent.core.EventLog
 import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
@@ -28,6 +31,12 @@ enum class LaunchPath {
      * Accessibility services are exempt from the background-launch block (M5).
      */
     ACCESSIBILITY,
+    /**
+     * Unlocked, screen on, Nova is the default digital assistant (M6, optional) on Android 17+:
+     * Android lets the active assistant start activities from the background, so Nova starts it
+     * directly (seen on Android 17 as BAL_ALLOW_SAW_PERMISSION, from the role's overlay grant).
+     */
+    ASSISTANT,
     /** Screen off / locked: full-screen intent opens a show-when-locked trampoline, which starts the target. */
     FULL_SCREEN_INTENT,
     /** Unlocked, another app in front: a 1x1 overlay window makes Nova "visible" for the launch. */
@@ -88,40 +97,63 @@ class ActivityLauncher(
         val screenOff = !lockState.isScreenOn
         val locked = lockState.isKeyguardShowing
         val a11y = NovaAccessibilityService.instance.value
-        val result = when {
-            hasVisibleActivity && !locked -> {
-                context.startActivity(target)
-                LaunchResult(LaunchPath.DIRECT, started = true, needsUserTap = false, behindLock = false)
-            }
-            // Falls through to the older paths if the service refuses (it may be shutting down).
-            !screenOff && !locked && a11y != null && runCatching { a11y.startActivity(target) }.isSuccess ->
-                LaunchResult(LaunchPath.ACCESSIBILITY, started = true, needsUserTap = false, behindLock = false)
-            screenOff || locked -> {
-                if (canUseFullScreenIntent) {
+        val assistant = assistantCanStart()
+        val state = LaunchState(
+            visible = hasVisibleActivity, locked = locked, screenOff = screenOff, accessibility = a11y != null,
+            assistant = assistant, fullScreenIntent = canUseFullScreenIntent, overlay = canDrawOverlays,
+        )
+        // ACCESSIBILITY can refuse (the service is shutting down); then the next path is tried. ASSISTANT
+        // can't tell: Android blocks a background start silently, so a start it throws on is the only
+        // fall-through. The last path always gives a result.
+        var result: LaunchResult? = null
+        for (path in LaunchPlanner.candidates(state)) {
+            result = when (path) {
+                LaunchPath.DIRECT -> {
+                    context.startActivity(target)
+                    LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
+                }
+                LaunchPath.ACCESSIBILITY ->
+                    if (a11y != null && runCatching { a11y.startActivity(target) }.isSuccess) {
+                        LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
+                    } else null
+                LaunchPath.ASSISTANT ->
+                    if (assistant && runCatching { context.startActivity(target) }.isSuccess) {
+                        LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
+                    } else null
+                LaunchPath.FULL_SCREEN_INTENT -> {
                     notifications.postLaunch(label, target, fullScreen = true)
-                    LaunchResult(LaunchPath.FULL_SCREEN_INTENT, started = true, needsUserTap = false, behindLock = lockState.isDeviceLocked)
-                } else {
-                    notifications.postLaunch(label, target, fullScreen = false)
-                    LaunchResult(LaunchPath.TAP_NOTIFICATION, started = false, needsUserTap = true, behindLock = true)
+                    LaunchResult(path, started = true, needsUserTap = false, behindLock = lockState.isDeviceLocked)
+                }
+                LaunchPath.OVERLAY -> {
+                    launchWithOverlay(target)
+                    LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
+                }
+                LaunchPath.TAP_NOTIFICATION -> {
+                    val lockedOrOff = screenOff || locked
+                    notifications.postLaunch(label, target, fullScreen = !lockedOrOff && canUseFullScreenIntent)
+                    LaunchResult(path, started = false, needsUserTap = true, behindLock = lockedOrOff)
                 }
             }
-            canDrawOverlays -> {
-                launchWithOverlay(target)
-                LaunchResult(LaunchPath.OVERLAY, started = true, needsUserTap = false, behindLock = false)
-            }
-            else -> {
-                notifications.postLaunch(label, target, fullScreen = canUseFullScreenIntent)
-                LaunchResult(LaunchPath.TAP_NOTIFICATION, started = false, needsUserTap = true, behindLock = false)
-            }
+            if (result != null) break
         }
+        val done = checkNotNull(result) { "LaunchPlanner always ends with a path that can't refuse" }
         log.add(
             NovaEvent.Launch(
-                label, result.path.name,
-                "screenOn=${!screenOff} keyguard=$locked visible=$hasVisibleActivity a11y=${a11y != null} fsi=$canUseFullScreenIntent overlay=$canDrawOverlays"
+                label, done.path.name,
+                "screenOn=${!screenOff} keyguard=$locked visible=$hasVisibleActivity a11y=${a11y != null} " +
+                    "assistant=$assistant fsi=$canUseFullScreenIntent overlay=$canDrawOverlays"
             )
         )
-        result
+        done
     }
+
+    /**
+     * The ASSISTANT path is used only where it was checked: on Android 17 the bound default
+     * assistant may start activities from the background without showing a window. On older
+     * versions the overlay permission that comes with the assistant role makes OVERLAY work.
+     */
+    private fun assistantCanStart(): Boolean =
+        Build.VERSION.SDK_INT >= ASSISTANT_PATH_MIN_SDK && NovaInteractionService.active && AssistantRole.isHeld(context)
 
     private suspend fun launchWithOverlay(target: Intent) {
         val wm = context.getSystemService(WindowManager::class.java)
@@ -145,5 +177,6 @@ class ActivityLauncher(
     private companion object {
         const val OVERLAY_SETTLE_MS = 120L
         const val OVERLAY_HOLD_MS = 1_000L
+        const val ASSISTANT_PATH_MIN_SDK = 37
     }
 }

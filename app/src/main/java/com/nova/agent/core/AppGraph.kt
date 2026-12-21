@@ -9,6 +9,7 @@ import com.nova.agent.audio.AudioModeManager
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
 import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.MemoryStore
 import com.nova.agent.context.NotificationsSource
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.exec.ActionExecutor
@@ -24,6 +25,13 @@ import com.nova.agent.settings.SettingsRepository
 import com.nova.agent.tools.AskUserTool
 import com.nova.agent.tools.CallContactTool
 import com.nova.agent.tools.ContactResolver
+import com.nova.agent.tools.ForgetTool
+import com.nova.agent.tools.NextAlarmTool
+import com.nova.agent.routines.RoutineRunner
+import com.nova.agent.routines.RoutineStore
+import com.nova.agent.routines.RunRoutineTool
+import com.nova.agent.tools.RecallTool
+import com.nova.agent.tools.RememberTool
 import com.nova.agent.tools.MediaControlTool
 import com.nova.agent.tools.OpenAppTool
 import com.nova.agent.tools.PlayMusicTool
@@ -54,7 +62,7 @@ import kotlinx.coroutines.SupervisorJob
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
  * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
- * phone-action tools and learned corrections (M4), the any-app loop (M5).
+ * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -74,14 +82,16 @@ class AppGraph(context: Context) {
 
     val installedApps = InstalledApps(app)
     val contacts = ContactsSource(app)
-    val places = PlacesSource(settings)
     val corrections = CorrectionStore(app, scope, log)
+    val memory = MemoryStore(app.filesDir, scope, log)
+    val routines = RoutineStore(app.filesDir, scope, log)
+    val places = PlacesSource(settings, memory)
     val phoneNotifications = NotificationsSource(app, installedApps)
 
     val policy = ActionPolicy()
     val launcher = ActivityLauncher(app, lockState, notifications, log)
     private val telephony = Telephony(app, log)
-    private val contactResolver = ContactResolver(contacts, corrections)
+    private val contactResolver = ContactResolver(contacts, corrections, memory)
     val claude = ClaudeClients(secrets)
     private val openApp = OpenAppTool(installedApps, launcher)
     private val askUser = AskUserTool()
@@ -113,9 +123,14 @@ class AppGraph(context: Context) {
             ReadNotificationsTool(phoneNotifications),
             RememberCorrectionTool(corrections, contacts, places),
             UseAppTool(installedApps, screenAgent),
+            RememberTool(memory, contacts),
+            ForgetTool(memory),
+            RecallTool(memory),
+            NextAlarmTool(app),
+            RunRoutineTool(routines::routines, RoutineRunner(log)),
         )
     )
-    val executor = ActionExecutor(tools, policy, lockState, log, conversation)
+    val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
     val agent = ClaudeAgent(claude, tools, executor, log)
 
     val voiceprints = VoiceProfileStore(app)
@@ -142,6 +157,9 @@ class AppGraph(context: Context) {
         contacts = contacts,
         places = places,
         corrections = corrections,
+        memory = memory,
+        routines = routines,
+        executor = executor,
         lockState = lockState,
         conversation = conversation,
         log = log,

@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
                             when (t) {
                                 0 -> ChatScreen(g)
                                 1 -> VoiceScreen(g)
-                                2 -> SettingsScreen(g)
+                                2 -> SettingsScreen(g, openChat = { tab = 0 })
                                 3 -> DebugScreen(g)
                                 else -> SetupScreen(g)
                             }

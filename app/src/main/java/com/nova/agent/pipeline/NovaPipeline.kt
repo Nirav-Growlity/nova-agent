@@ -15,6 +15,12 @@ import com.nova.agent.audio.Earcon
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
 import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.MemoryContext
+import com.nova.agent.context.MemoryStore
+import com.nova.agent.context.Preference
+import com.nova.agent.context.QuietHours
+import com.nova.agent.exec.ActionExecutor
+import com.nova.agent.routines.RoutineStore
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
@@ -30,6 +36,7 @@ import com.nova.agent.security.SecretStore
 import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.settings.SettingsRepository
+import com.nova.agent.tools.OutcomeStatus
 import com.nova.agent.voice.speaker.MicKind
 import com.nova.agent.voice.speaker.SpeakerCheck
 import com.nova.agent.voice.speaker.SpeakerVerifier
@@ -112,6 +119,9 @@ class NovaPipeline(
     private val contacts: ContactsSource,
     private val places: PlacesSource,
     private val corrections: CorrectionStore,
+    private val memory: MemoryStore,
+    private val routines: RoutineStore,
+    private val executor: ActionExecutor,
     private val lockState: LockState,
     private val conversation: ConversationStore,
     private val log: EventLog,
@@ -346,6 +356,20 @@ class NovaPipeline(
     }
 
     /**
+     * The assistant gesture (long-press home or power, corner swipe), while Nova is the default
+     * assistant. Trusted like the earbud button, never like push-to-talk: anyone holding the
+     * phone can make it, so the command is scored by Eagle and unverified until it is. It isn't a
+     * silent trigger, so it listens with the recognizer and normal earcons (WhisperRouting).
+     */
+    fun assistantGesture() {
+        if (_state.value.isBusy) { tts.stop(); return }
+        val base = if (verifier.isActive) SpeakerCheck.unverified("assistant gesture") else SpeakerCheck.assumedOwner("assistant gesture")
+        scope.launch {
+            runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_ASSISTANT, base, whispered = false) }
+        }
+    }
+
+    /**
      * Earbud / headset button long-press (VoiceTriggerActivity). Any app can send that intent, and
      * an unlocked phone doesn't prove a finger is on the earbud, so this is trusted like the wake
      * word, never like push-to-talk: the recorded command is scored by Eagle, and until it is the
@@ -374,6 +398,29 @@ class NovaPipeline(
         scope.launch {
             runExclusive(locked = false) {
                 runConversation(UserInput.Typed(clean.ifEmpty { "Here is something I shared." }, shared), channel, SpeakerTrust(SpeakerCheck.owner("typed")))
+            }
+        }
+    }
+
+    /**
+     * Settings → Routines → Run now. Runs as a typed request on the chat channel through the same
+     * run_routine tool and ActionExecutor (so the typed-while-locked rule, the own-words check and
+     * every step's own policy check apply), without a Claude turn: the result is shown as is.
+     */
+    fun runRoutineNow(name: String) {
+        if (_state.value == PipelineState.ENROLLING) return
+        scope.launch {
+            runExclusive(locked = false) {
+                val channel = InputChannel.CHAT
+                val typed = "Run my routine \"$name\""
+                _state.value = PipelineState.ACTING
+                conversation.add(ChatMessage(ChatRole.USER, typed, channel))
+                val session = agent.session
+                session.beginTurn()
+                session.addUserWords(listOf(typed))
+                val outcome = executor.run("run_routine", mapOf("name" to name), Host(channel, SpeakerTrust(SpeakerCheck.owner("typed"))), session)
+                // An answer (no match, "not sure which") comes back NOT_RUN with no summary: say so, never "Done.".
+                deliver(outcome.userSummary ?: if (outcome.status == OutcomeStatus.DONE && !outcome.isError) "Done." else "That routine didn't run.", channel)
             }
         }
     }
@@ -687,6 +734,9 @@ class NovaPipeline(
             log.add(NovaEvent.AudioRoute("none (typed)", if (shouldSpeak(channel)) micRouter.describeOutput(audioModes.state.value) else "text only", channel.label))
         }
         conversation.add(ChatMessage(ChatRole.USER, input.display(), channel))
+        // So the first request after start sees memory and routines, and its tools do too.
+        memory.awaitLoaded()
+        routines.awaitLoaded()
         val ctx = TurnContext(
             channel = channel,
             audioMode = mode,
@@ -695,10 +745,13 @@ class NovaPipeline(
             speakerConfidence = trust.current.confidence,
             repliesSpoken = shouldSpeak(channel),
             localTime = LOCAL_TIME.format(ZonedDateTime.now()),
-            places = places.places(),
+            places = places.typed(),
             contacts = contacts.names(CONTACTS_IN_CONTEXT),
             learned = corrections.all.value,
             apps = apps.list().map { it.label },
+            memory = MemoryContext.select(memory.facts(), input.words()),
+            quietHoursNow = quietHoursNow(),
+            routines = routines.routines().map { it.name },
         )
         val start = System.nanoTime()
         val untrusted = input is UserInput.Typed && input.shared != null
@@ -718,7 +771,7 @@ class NovaPipeline(
 
     private suspend fun speak(text: String) {
         val mode = audioModes.mode
-        val volume = WhisperRouting.replyVolume(mode, conversationWhispered, settings.current.phoneTtsVolume)
+        val volume = WhisperRouting.replyVolume(mode, conversationWhispered, settings.current.phoneTtsVolume, quietHoursNow())
         if (volume == null) {
             log.info("Whispered request in Phone mode: reply shown as text only")
             return
@@ -729,9 +782,17 @@ class NovaPipeline(
         log.add(NovaEvent.Stage("tts", (System.nanoTime() - start) / 1_000_000))
     }
 
-    /** Voice always gets a spoken reply; typed commands only in the modes the user enabled. */
+    /** The user's remembered quiet hours (M6) cover the current local time. */
+    private fun quietHoursNow(): Boolean {
+        val q = memory.preference(Preference.QUIET_HOURS)?.let(QuietHours::parse) ?: return false
+        val now = java.time.LocalTime.now()
+        return q.isQuiet(now.hour * 60 + now.minute)
+    }
+
+    /** Voice always gets a spoken reply; typed commands only in the modes the user enabled, never in quiet hours. */
     private fun shouldSpeak(channel: InputChannel): Boolean = when {
         channel.isVoice -> true
+        quietHoursNow() -> false
         audioModes.mode == AudioMode.EARPHONE -> settings.current.speakTextRepliesInEarphone
         else -> settings.current.speakTextRepliesInPhone
     }

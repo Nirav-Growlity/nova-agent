@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- M6, optional: lets the user pick Nova as the default digital assistant. Assist data is not used. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="com.nova.agent.assistant.NovaRecognitionService"
+    android:sessionService="com.nova.agent.assistant.NovaSessionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false"
+    android:supportsLocalInteraction="false" />

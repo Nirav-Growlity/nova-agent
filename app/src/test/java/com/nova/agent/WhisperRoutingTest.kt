@@ -46,6 +46,13 @@ class WhisperRoutingTest {
     }
 
     @Test
+    fun assistantGestureIsNotASilentTrigger() {
+        // Unlike the earbud button it doesn't always record first; it follows whisper state like push-to-talk.
+        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_ASSISTANT))
+        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_ASSISTANT, state = true))
+    }
+
+    @Test
     fun needsTheModelAndDetection() {
         assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_MEDIA_BUTTON, ready = false))
         assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_FOLLOW_UP, whispered = true, on = false))

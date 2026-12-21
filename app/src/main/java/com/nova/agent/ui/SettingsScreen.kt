@@ -1,5 +1,6 @@
 package com.nova.agent.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +33,25 @@ import com.nova.agent.voice.wake.PorcupineWakeWord
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(graph: AppGraph) {
+fun SettingsScreen(graph: AppGraph, openChat: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    when (page) {
+        SettingsPage.MAIN -> SettingsMain(graph) { page = it }
+        SettingsPage.MEMORY -> MemoryScreen(graph, onBack = { page = SettingsPage.MAIN })
+        SettingsPage.ROUTINES -> RoutinesScreen(graph, onBack = { page = SettingsPage.MAIN }, onRun = { r ->
+            // Runs on the chat channel, so its confirmations appear in the chat.
+            graph.pipeline.runRoutineNow(r.name)
+            page = SettingsPage.MAIN
+            openChat()
+        })
+    }
+}
+
+private enum class SettingsPage { MAIN, MEMORY, ROUTINES }
+
+@Composable
+private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val s by graph.settings.settings.collectAsState()
@@ -85,6 +105,17 @@ fun SettingsScreen(graph: AppGraph) {
         }
 
         Panel(Modifier.enter(5)) {
+            val facts by graph.memory.all.collectAsState()
+            val routines by graph.routines.all.collectAsState()
+            PanelTitle("Memory and routines", NovaIcons.Layers)
+            Hint("Facts Nova remembers about you and the routines you run by name. Both are stored encrypted on this phone only.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaButton("Memory · ${facts.size}", { open(SettingsPage.MEMORY) }, tone = Tone.Tonal, icon = NovaIcons.Arrow)
+                NovaButton("Routines · ${routines.size}", { open(SettingsPage.ROUTINES) }, tone = Tone.Tonal, icon = NovaIcons.Arrow)
+            }
+        }
+
+        Panel(Modifier.enter(6)) {
             val learned by graph.corrections.all.collectAsState()
             PanelTitle("Learned names", NovaIcons.Brain)
             Hint("Names Nova got wrong and you corrected (\"no, I said Shruti\"). Stored encrypted on this phone only.")
@@ -100,7 +131,7 @@ fun SettingsScreen(graph: AppGraph) {
             }
         }
 
-        Panel(Modifier.enter(6)) {
+        Panel(Modifier.enter(7)) {
             PanelTitle("Tests", NovaIcons.Flask)
             Text("Wake word: ${PorcupineWakeWord.describeKeyword(context)}", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
             Text("Status: $wake", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)

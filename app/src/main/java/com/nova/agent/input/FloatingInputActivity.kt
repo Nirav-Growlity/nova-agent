@@ -20,7 +20,9 @@ class FloatingInputActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val isShare = intent.action == Intent.ACTION_SEND
         val channel = if (isShare) InputChannel.SHARE
-        else intent.getStringExtra(EXTRA_CHANNEL)?.let { runCatching { InputChannel.valueOf(it) }.getOrNull() } ?: InputChannel.WIDGET_TEXT
+        // Exported activity: only text channels may be claimed, never a voice one.
+        else intent.getStringExtra(EXTRA_CHANNEL)?.let { runCatching { InputChannel.valueOf(it) }.getOrNull() }
+            ?.takeIf { it.isText && it != InputChannel.SHARE } ?: InputChannel.WIDGET_TEXT
         val shared = if (isShare) sharedText(intent) else null
         val openedAt = System.currentTimeMillis()
 
