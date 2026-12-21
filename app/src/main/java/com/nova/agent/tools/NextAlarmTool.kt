@@ -23,7 +23,7 @@ class NextAlarmTool(private val context: Context) : NovaTool {
     override suspend fun plan(input: ToolInput): ToolPlan =
         ToolPlan.Action(ActionRequest(name, tier, "check your next alarm"), cancelWindowAnnouncement = null) {
             val next = context.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime
-            ToolOutcome(NextAlarmText.describe(next, System.currentTimeMillis(), ZoneId.systemDefault()))
+            NextAlarmText.describe(next, System.currentTimeMillis(), ZoneId.systemDefault()).let { ToolOutcome(it, userSummary = it) }
         }
 }
 

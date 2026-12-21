@@ -31,6 +31,7 @@ class RoutineRunner(
         val startedAt = clock()
         val total = routine.steps.size
         val lines = mutableListOf<String>()
+        val said = mutableListOf<String>()
         var untrusted = false
         var stop: String? = null
         var done = 0
@@ -57,6 +58,7 @@ class RoutineRunner(
             done++
             untrusted = untrusted || outcome.untrusted
             lines += "${i + 1}. ${step.tool}: ${describe(outcome)}"
+            said += spoken(step, outcome)
             log.info("ROUTINE step ${i + 1} ${step.tool}: ${outcome.status}")
 
             when (outcome.status) {
@@ -83,8 +85,20 @@ class RoutineRunner(
             text = result,
             isError = stop != null,
             untrusted = untrusted,
-            userSummary = stop ?: "\"${routine.name}\": all $total steps done.",
+            // What "Run now" shows without asking Claude: each step's own plain-language result.
+            userSummary = stop ?: (listOf("\"${routine.name}\" is done.") + said).joinToString(" ").take(MAX_SUMMARY_CHARS),
         )
+    }
+
+    private fun spoken(step: RoutineStep, o: ToolOutcome): String {
+        val label = RoutineSteps.spec(step.tool)?.label ?: step.tool
+        return when (o.status) {
+            OutcomeStatus.DONE -> o.userSummary ?: "$label: done."
+            OutcomeStatus.DECLINED -> "$label: skipped, you said no."
+            OutcomeStatus.NEEDS_UNLOCK -> "$label: skipped, it needs the phone unlocked."
+            OutcomeStatus.FAILED -> "$label: didn't work."
+            else -> "$label: not done."
+        }
     }
 
     private fun describe(o: ToolOutcome): String = when (o.status) {
@@ -114,6 +128,7 @@ class RoutineRunner(
         const val WALL_MILLIS = 15 * 60_000L
         const val MAX_RESULT_CHARS = 3_000
         const val MAX_STEP_CHARS = 400
+        const val MAX_SUMMARY_CHARS = 600
         const val CANCELLED_MESSAGE = "Stopped the routine."
     }
 }

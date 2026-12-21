@@ -54,12 +54,6 @@ class RoutineStore(
         return problems
     }
 
-    /** Moves the routine with [id] to [index] (the Routines screen's order is the store's order). */
-    suspend fun move(id: String, index: Int) = store.update { list ->
-        val from = list.indexOfFirst { it.id == id }
-        if (from < 0) list else list.toMutableList().apply { add(index.coerceIn(0, size - 1), removeAt(from)) }
-    }
-
     suspend fun delete(id: String) = store.update { list -> list.filterNot { it.id == id } }
 
     private fun decodeValid(text: String): List<Routine> {

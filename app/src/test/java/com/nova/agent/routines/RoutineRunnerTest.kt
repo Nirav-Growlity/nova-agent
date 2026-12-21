@@ -48,6 +48,7 @@ class RoutineRunnerTest {
         private val takesMillis: Long = 0,
         private val hangs: Boolean = false,
         private val longText: Boolean = false,
+        private val says: String? = null,
     ) : NovaTool {
         override val definition = ToolSchema.tool(name, "fake")
         override suspend fun plan(input: ToolInput): ToolPlan {
@@ -57,7 +58,7 @@ class RoutineRunnerTest {
                 now += takesMillis
                 if (hangs) awaitCancellation()
                 ran += name
-                ToolOutcome(if (longText) "x".repeat(5_000) else "$name done", untrusted = untrusted)
+                ToolOutcome(if (longText) "x".repeat(5_000) else "$name done", untrusted = untrusted, userSummary = says)
             }
         }
     }
@@ -80,7 +81,7 @@ class RoutineRunnerTest {
     }
 
     private val tools = listOf(
-        Fake("next_alarm"),
+        Fake("next_alarm", says = "No alarm is set."),
         Fake("play_music"),
         Fake("send_sms", ActionTier.SENSITIVE),
         Fake("call_contact", ActionTier.SENSITIVE),
@@ -109,6 +110,11 @@ class RoutineRunnerTest {
         assertEquals(listOf("Step 2 of 4: Should I do send_sms?", "Step 4 of 4: Should I do call_contact?"), user.asked)
         assertEquals(listOf("next_alarm", "send_sms", "play_music", "call_contact"), ran)
         assertFalse(out.isError)
+    }
+
+    @Test fun `run from Settings, the summary says what each step did`() = runTest {
+        val out = run(routine("next_alarm", "send_sms", "play_music"), FakeUser(answers = ArrayDeque(listOf(false))))
+        assertEquals("\"Good morning\" is done. No alarm is set. Text (SMS): skipped, you said no. Play music: done.", out.userSummary)
     }
 
     @Test fun `a declined step doesn't run and the routine goes on`() = runTest {
