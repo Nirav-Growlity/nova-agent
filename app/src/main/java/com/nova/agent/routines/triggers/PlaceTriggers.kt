@@ -15,10 +15,22 @@ import kotlinx.coroutines.sync.withLock
  * on the phone, encrypted (PlacePinStore). [addressHash] ties it to the address it was set for: change
  * the address or forget the place and the pin is dropped.
  */
-data class PlacePin(val placeKey: String, val lat: Double, val lon: Double, val addressHash: String)
+data class PlacePin(
+    val placeKey: String,
+    val lat: Double,
+    val lon: Double,
+    val addressHash: String,
+    /** Random, new each time the pin is set: names the fence without hashing the coordinates. */
+    val token: String,
+)
 
 object PlacePins {
-    fun pin(place: SavedPlace, lat: Double, lon: Double) = PlacePin(Facts.matchKey(place.name), lat, lon, hash(place.address))
+    private val random = java.security.SecureRandom()
+
+    fun pin(place: SavedPlace, lat: Double, lon: Double): PlacePin {
+        val token = ByteArray(12).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        return PlacePin(Facts.matchKey(place.name), lat, lon, hash(place.address), token)
+    }
 
     /** Pins whose place is still remembered with the same address. */
     fun prune(pins: List<PlacePin>, places: List<SavedPlace>): List<PlacePin> {
@@ -32,14 +44,14 @@ object PlacePins {
     }
 
     fun encode(pins: List<PlacePin>): String =
-        pins.joinToString("\n") { "${it.placeKey}\t${it.lat}\t${it.lon}\t${it.addressHash}" }
+        pins.joinToString("\n") { "${it.placeKey}\t${it.lat}\t${it.lon}\t${it.addressHash}\t${it.token}" }
 
     fun decode(text: String): List<PlacePin> = text.lines().mapNotNull { line ->
         val f = line.split('\t')
-        if (f.size != 4 || f[0].isBlank() || f[3].isBlank()) return@mapNotNull null
+        if (f.size != 5 || f[0].isBlank() || f[3].isBlank() || f[4].isBlank()) return@mapNotNull null
         val lat = f[1].toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return@mapNotNull null
         val lon = f[2].toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return@mapNotNull null
-        PlacePin(f[0], lat, lon, f[3])
+        PlacePin(f[0], lat, lon, f[3], f[4])
     }
 }
 
@@ -55,8 +67,12 @@ object PlaceGate {
     /** GPS wobble at the edge can report enter/exit/enter within minutes; one fire per half hour. */
     const val DEBOUNCE_MS = 30 * 60_000L
 
+    /**
+     * Unknown ([inside] null): the first "entering" is ignored too. If the phone is already there it is
+     * the arm-time report, and a false "ready" is worse than missing one arrival right after a reboot.
+     */
     fun armed(signature: String, inside: Boolean?, lastFire: Long) =
-        FenceState(signature, ignoreEnter = inside == true, ignoreExit = inside == false, lastFire = lastFire)
+        FenceState(signature, ignoreEnter = inside != false, ignoreExit = inside == false, lastFire = lastFire)
 
     /** Returns whether the routine fires, and the new state. */
     fun event(state: FenceState, arriving: Boolean, entering: Boolean, now: Long): Pair<Boolean, FenceState> {
@@ -94,8 +110,8 @@ class FenceScheduler(
     private val state: FenceStatePort,
     /** Fine and background location are granted. */
     private val allowed: () -> Boolean,
-    /** Whether the last known fix is inside the circle; null when there is no recent fix. */
-    private val insideNow: (lat: Double, lon: Double, radiusM: Float) -> Boolean?,
+    /** Whether the phone is inside the circle now; null when there is no fix. */
+    private val insideNow: suspend (lat: Double, lon: Double, radiusM: Float) -> Boolean?,
     private val fire: suspend (Routine) -> Unit,
     private val clock: () -> Long,
     private val log: EventLog,
@@ -108,7 +124,9 @@ class FenceScheduler(
         val wanted = if (allowed()) fences() else emptyMap()
         val before = state.load()
         val after = HashMap<String, FenceState>()
-        (before.keys - wanted.keys).forEach { port.remove(it) }
+        val removed = before.keys - wanted.keys
+        removed.forEach { port.remove(it) }
+        var added = 0
         for ((id, f) in wanted) {
             val prev = before[id]?.takeIf { it.signature == f.signature }
             if (prev != null && !force && port.isRegistered(id)) {
@@ -118,11 +136,14 @@ class FenceScheduler(
             port.remove(id)
             port.add(id, f.pin.lat, f.pin.lon, RADIUS_M)
             after[id] = PlaceGate.armed(f.signature, insideNow(f.pin.lat, f.pin.lon, RADIUS_M), prev?.lastFire ?: 0L)
+            added++
         }
-        state.save(after)
+        if (after != before) state.save(after)
+        // Logged only when something changed: a resume that changes nothing stays quiet.
+        if (added == 0 && removed.isEmpty()) return@withLock
         if (wanted.isEmpty() && !allowed() && placeTriggers().isNotEmpty()) {
             log.info("TRIGGER place triggers need location \"Allow all the time\" ($reason)")
-        } else if (wanted.isNotEmpty()) {
+        } else {
             log.info("TRIGGER ${wanted.size} place ${if (wanted.size == 1) "trigger" else "triggers"} armed ($reason)")
         }
     }
@@ -158,7 +179,8 @@ class FenceScheduler(
         const val RADIUS_M = 150f
 
         private fun signature(id: String, pin: PlacePin, arriving: Boolean): String {
-            val text = "$id\u0000${pin.placeKey}\u0000${pin.lat}\u0000${pin.lon}\u0000$arriving"
+            // The pin's random token, never its coordinates: the state file can't be brute-forced into a location.
+            val text = "$id\u0000${pin.token}\u0000$arriving"
             val bytes = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
             return bytes.take(12).joinToString("") { "%02x".format(it) }
         }

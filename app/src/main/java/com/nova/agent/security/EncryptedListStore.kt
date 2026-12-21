@@ -58,6 +58,9 @@ class EncryptedListStore<T>(
 
     suspend fun awaitLoaded() = loaded.await()
 
+    /** False when the file was there but couldn't be read: the empty list then means "unknown", not "none". */
+    val isReadable: Boolean get() = !unavailable
+
     val current: List<T> get() = _all.value
 
     suspend fun update(change: (List<T>) -> List<T>) = withContext(io) {

@@ -236,8 +236,14 @@ private fun PlaceChooser(
         message = null
         scope.launch {
             val fix = graph.locator.current()
+            // The place may have been forgotten or moved while Nova was looking: pin only what's remembered now.
+            val still = graph.memory.places().firstOrNull {
+                Facts.matchKey(it.name) == Facts.matchKey(place.name) && it.address == place.address
+            }
             message = if (fix == null) {
                 "Couldn't get your location. Turn on location and try again."
+            } else if (still == null) {
+                "$name changed in memory while Nova was finding you. Choose the place again."
             } else {
                 runCatching { graph.pins.set(place, fix.latitude, fix.longitude) }
                     .fold({ "Location set for $name." }, { it.message ?: "Couldn't save the location." })
@@ -253,7 +259,11 @@ private fun PlaceChooser(
     if (Facts.matchKey(place.name) in pinned) {
         Hint("Location set for $name. Nova notices within about ${FenceScheduler.RADIUS_M.toInt()} m.", Nova.textDim)
     } else {
-        Hint("Set where $name is: go there and tap Use where I am now. The location stays on this phone and is never sent to Claude.", Nova.textFaint)
+        Hint(
+            "Set where $name is: go there and tap Use where I am now. Nova reads your location when you tap it, " +
+                "and when it sets up a place trigger, to know if you're already there. It stays on this phone and is never sent to Claude.",
+            Nova.textFaint,
+        )
     }
     NovaButton(
         if (Facts.matchKey(place.name) in pinned) "Set again from here" else "Use where I am now",
@@ -264,7 +274,7 @@ private fun PlaceChooser(
         tone = Tone.Tonal, icon = NovaIcons.Pin, busy = locating, busyLabel = "Finding you…",
     )
     message?.let { Hint(it, if (it.startsWith("Location set")) Nova.textDim else Nova.danger) }
-    if (fine && !background) {
+    if (!background) {
         Hint("Android only tells Nova you arrived or left if location is set to Allow all the time.", Nova.textFaint)
         NovaButton("Open location permission", {
             quietly {

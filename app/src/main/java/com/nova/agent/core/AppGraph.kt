@@ -322,7 +322,8 @@ class AppGraph(context: Context) {
             routines.awaitLoaded(); memory.awaitLoaded(); pins.awaitLoaded()
             var reason = "app start"
             combine(routines.all, memory.all, pins.all) { _, _, _ -> }.collect {
-                runCatching { pins.prune(memory.places()) }
+                // Unreadable memory looks empty: pruning then would throw away every pin.
+                if (memory.isReadable) runCatching { pins.prune(memory.places()) }
                 rearmPlaces(reason)
                 reason = "change"
             }

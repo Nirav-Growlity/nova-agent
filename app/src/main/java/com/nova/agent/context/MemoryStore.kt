@@ -26,6 +26,9 @@ class MemoryStore(
 
     suspend fun awaitLoaded() = store.awaitLoaded()
 
+    /** False when memory couldn't be read this run; callers must not treat it as "nothing remembered". */
+    val isReadable: Boolean get() = store.isReadable
+
     fun facts(): List<Fact> = store.current
 
     fun places(): List<SavedPlace> = Facts.places(store.current)

@@ -110,11 +110,14 @@ class Locator(private val context: Context) {
             .maxByOrNull { it.elapsedRealtimeNanos }
             ?.takeIf { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1_000_000 < maxAgeMs }
 
-    /** Whether the newest recent fix is inside the circle; null with no fix from the last 10 minutes. */
+    /**
+     * Whether the phone is inside the circle: the newest fix from the last 10 minutes, else a fresh one
+     * (up to 10 s). Null when there is none; the fix never leaves this function.
+     */
     @SuppressLint("MissingPermission")
-    fun insideNow(lat: Double, lon: Double, radiusM: Float): Boolean? {
+    suspend fun insideNow(lat: Double, lon: Double, radiusM: Float): Boolean? {
         if (!hasFine) return null
-        val fix = newest(RECENT_MS) ?: return null
+        val fix = newest(RECENT_MS) ?: current(INSIDE_WAIT_MS) ?: return null
         val d = FloatArray(1)
         Location.distanceBetween(fix.latitude, fix.longitude, lat, lon, d)
         return d[0] <= radiusM
@@ -123,6 +126,7 @@ class Locator(private val context: Context) {
     private companion object {
         const val RECENT_MS = 10 * 60_000L
         const val FRESH_MS = 2 * 60_000L
+        const val INSIDE_WAIT_MS = 10_000L
     }
 }
 

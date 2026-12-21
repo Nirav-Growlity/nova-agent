@@ -53,13 +53,16 @@ class PlaceTriggersTest {
         assertTrue(PlaceGate.event(s, arriving = true, entering = true, now = 2_000).first)
     }
 
-    @Test fun `armed with no fix, nothing is ignored`() {
-        val s = PlaceGate.armed("sig", inside = null, lastFire = 0)
-        assertTrue(PlaceGate.event(s, arriving = true, entering = true, now = 1_000).first)
+    @Test fun `armed with no fix, the first entering is ignored (it may be the arm-time report)`() {
+        var s = PlaceGate.armed("sig", inside = null, lastFire = 0)
+        val (f1, s1) = PlaceGate.event(s, arriving = true, entering = true, now = 1_000); s = s1
+        assertFalse(f1)
+        val (_, s2) = PlaceGate.event(s, arriving = true, entering = false, now = 2_000); s = s2
+        assertTrue(PlaceGate.event(s, arriving = true, entering = true, now = 3_000).first)
     }
 
     @Test fun `GPS jitter at the edge fires at most once in 30 minutes`() {
-        var s = PlaceGate.armed("sig", inside = null, lastFire = 0)
+        var s = PlaceGate.armed("sig", inside = false, lastFire = 0)
         val t0 = 10 * 60 * 60_000L
         val (a, s1) = PlaceGate.event(s, arriving = true, entering = true, now = t0); s = s1
         val (_, s2) = PlaceGate.event(s, arriving = true, entering = false, now = t0 + 60_000); s = s2
@@ -181,5 +184,24 @@ class PlaceTriggersTest {
         val s = state.saved["r1"]!!
         assertFalse(s.signature.contains("12.97"))
         assertNull(s.toString().let { if (it.contains("MG Road")) it else null })
+    }
+
+    @Test fun `the fence signature uses the pin's random token, not its coordinates`() = runTest {
+        val a = PlacePins.pin(home, 12.9716, 77.5946)
+        val b = PlacePins.pin(home, 12.9716, 77.5946)
+        assertTrue(a.token != b.token)
+        routines += arrive()
+        pins = listOf(a); scheduler.rearm("a"); val sigA = state.saved["r1"]!!.signature
+        pins = listOf(b); scheduler.rearm("b"); val sigB = state.saved["r1"]!!.signature
+        assertTrue(sigA != sigB)
+        assertEquals(2, fences.adds) // a pin set again is a new fence
+    }
+
+    @Test fun `nothing is logged when re-arming changes nothing`() = runTest {
+        routines += arrive()
+        scheduler.rearm("saved")
+        val before = log.events.value.size
+        scheduler.rearm("resume")
+        assertEquals(before, log.events.value.size)
     }
 }
