@@ -28,7 +28,15 @@ import com.nova.agent.tools.CallContactTool
 import com.nova.agent.tools.ContactResolver
 import com.nova.agent.tools.ForgetTool
 import com.nova.agent.tools.NextAlarmTool
+import com.nova.agent.policy.PolicyContext
+import com.nova.agent.routines.Routine
 import com.nova.agent.routines.RoutineChecker
+import com.nova.agent.routines.triggers.AndroidAlarm
+import com.nova.agent.routines.triggers.ReadyTokens
+import com.nova.agent.routines.triggers.TriggerFire
+import com.nova.agent.routines.triggers.TriggerPrefs
+import com.nova.agent.routines.triggers.TriggerScheduler
+import com.nova.agent.routines.triggers.UnattendedRun
 import com.nova.agent.routines.RoutineRunner
 import com.nova.agent.routines.RoutineStore
 import com.nova.agent.routines.RunRoutineTool
@@ -59,12 +67,15 @@ import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
  * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
- * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6).
+ * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6),
+ * routine triggers (M7).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -169,6 +180,70 @@ class AppGraph(context: Context) {
         log = log,
     )
 
+    // ------------------------------------------------------------ triggers (M7)
+
+    private val triggerPrefs = TriggerPrefs(app)
+    val readyTokens = ReadyTokens(triggerPrefs)
+    val triggerAlarm = AndroidAlarm(app, log)
+    val triggers = TriggerScheduler(
+        routines = { routines.awaitLoaded(); routines.routines() },
+        alarm = triggerAlarm,
+        state = triggerPrefs,
+        fire = ::onTriggerFired,
+        clock = System::currentTimeMillis,
+        zone = ZoneId::systemDefault,
+        log = log,
+    )
+    private val unattended = UnattendedRun(executor, RoutineRunner(log)) {
+        PolicyContext(
+            channel = InputChannel.CHAT,
+            audioMode = audioModes.mode,
+            deviceLocked = lockState.isDeviceLocked || lockState.isKeyguardShowing,
+            speakerConfidence = 0f,
+            quietHours = pipeline.quietHoursNow(),
+        )
+    }
+
+    /**
+     * A trigger came up. A trigger is not the user: normally this only posts "… is ready. Tap to
+     * run.". Only a routine opted in and made of simple steps runs on its own, and only when the
+     * phone is unlocked, on, idle and outside quiet hours (TriggerFire.decide); its steps then go
+     * through the executor with an unattended context.
+     */
+    private suspend fun onTriggerFired(routine: Routine) {
+        memory.awaitLoaded() // quiet hours live in memory; a boot or alarm can start a cold process
+        val quiet = pipeline.quietHoursNow()
+        val phone = TriggerFire.Phone(
+            locked = lockState.isDeviceLocked || lockState.isKeyguardShowing,
+            screenOn = lockState.isScreenOn,
+            quietHours = quiet,
+            idle = !pipeline.state.value.isBusy,
+        )
+        when (val action = TriggerFire.decide(routine, phone)) {
+            is TriggerFire.Action.Notify -> postRoutineReady(routine, action.silent)
+            TriggerFire.Action.RunSimpleSteps -> {
+                val result = pipeline.runUnattended { unattended.run(routine) }
+                when {
+                    result == null -> postRoutineReady(routine, quiet)
+                    result.allDone -> notifications.postRoutineRan(routine.id, routine.name, result.summary, silent = quiet)
+                    else -> {
+                        log.info("TRIGGER \"${routine.name}\": a step needs you, posted instead")
+                        postRoutineReady(routine, quiet)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun postRoutineReady(routine: Routine, silent: Boolean) =
+        notifications.postRoutineReady(routine.id, routine.name, readyTokens.issue(routine.id), silent)
+
+    /** Posts "… is ready" again (the tap found Nova busy). */
+    fun postRoutineReady(routineId: String) {
+        val routine = routines.routines().firstOrNull { it.id == routineId } ?: return
+        postRoutineReady(routine, pipeline.quietHoursNow())
+    }
+
     private val voiceMic = VoiceMic(app, micRouter, audioModes, log)
     val voiceCheck = VoiceCheck(
         store = voiceprints,
@@ -179,4 +254,17 @@ class AppGraph(context: Context) {
         audioModes = audioModes,
         focus = audioFocus,
     )
+
+    init {
+        // App start, then every routine change (save, edit, delete): re-arm. The first value is the
+        // loaded list, which also re-arms after a force-stop cleared the alarm.
+        scope.launch {
+            routines.awaitLoaded()
+            var reason = "app start"
+            routines.all.collect {
+                triggers.rearm(reason)
+                reason = "routine change"
+            }
+        }
+    }
 }

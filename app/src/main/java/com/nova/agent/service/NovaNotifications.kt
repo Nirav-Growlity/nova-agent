@@ -13,6 +13,9 @@ import com.nova.agent.exec.LaunchTrampolineActivity
 import com.nova.agent.input.NotificationActionActivity
 import com.nova.agent.pipeline.PendingPrompt
 import com.nova.agent.pipeline.PipelineState
+import com.nova.agent.routines.triggers.ReadyTokens
+import com.nova.agent.routines.triggers.RoutineTapActivity
+import com.nova.agent.routines.triggers.TriggerFire
 import com.nova.agent.ui.MainActivity
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -40,6 +43,15 @@ class NovaNotifications(private val context: Context) {
                     description = "Used to open Maps or other apps when Android blocks launching from the background."
                 },
                 NotificationChannel(CHANNEL_ALERTS, "Nova alerts", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(CHANNEL_ROUTINES, "Routines", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "A routine's time or place came up. Tap to run it; nothing runs until you do."
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
+                // Quiet hours: the same notification with no sound and no heads-up.
+                NotificationChannel(CHANNEL_ROUTINES_QUIET, "Routines in quiet hours", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Routine notifications during your quiet hours, without sound."
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
             )
         )
     }
@@ -143,6 +155,60 @@ class NovaNotifications(private val context: Context) {
         manager.notify(id, builder.build())
     }
 
+    /**
+     * "… is ready. Tap to run." Hidden on the lock screen behind "A routine is ready" (the name can
+     * say something about the user's day). No action buttons: the only way to run it is the tap,
+     * which needs the phone unlocked. [silent] in quiet hours.
+     */
+    fun postRoutineReady(routineId: String, name: String, token: String, silent: Boolean) {
+        val id = routineNotificationId(routineId)
+        val tap = Intent(context, RoutineTapActivity::class.java)
+            .putExtra(RoutineTapActivity.EXTRA_TOKEN, token)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        val pending = PendingIntent.getActivity(context, id, tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = TriggerFire.readyText(name)
+        manager.notify(
+            id,
+            Notification.Builder(context, routineChannel(silent))
+                .setSmallIcon(R.drawable.ic_nova)
+                .setContentTitle(text)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(TriggerFire.PUBLIC_TITLE))
+                .setAutoCancel(true)
+                .setTimeoutAfter(ReadyTokens.EXPIRY_MS)
+                .setContentIntent(pending)
+                .build()
+        )
+    }
+
+    /** What a routine's simple steps did on the trigger alone. Never spoken. */
+    fun postRoutineRan(routineId: String, name: String, summary: String, silent: Boolean) {
+        val id = routineNotificationId(routineId)
+        manager.notify(
+            id,
+            Notification.Builder(context, routineChannel(silent))
+                .setSmallIcon(R.drawable.ic_nova)
+                .setContentTitle(TriggerFire.ranTitle(name))
+                .setContentText(summary)
+                .setStyle(Notification.BigTextStyle().bigText(summary))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion(TriggerFire.PUBLIC_RAN))
+                .setAutoCancel(true)
+                .setContentIntent(activityIntent(Intent(context, MainActivity::class.java), id))
+                .build()
+        )
+    }
+
+    private fun publicVersion(title: String) = Notification.Builder(context, CHANNEL_ROUTINES)
+        .setSmallIcon(R.drawable.ic_nova)
+        .setContentTitle(title)
+        .build()
+
+    private fun routineChannel(silent: Boolean) = if (silent) CHANNEL_ROUTINES_QUIET else CHANNEL_ROUTINES
+
+    private fun routineNotificationId(routineId: String) = ROUTINE_ID_BASE + (routineId.hashCode() and 0xFFFF)
+
     fun postMicNeedsRestart() {
         manager.notify(
             RESTART_ID,
@@ -165,10 +231,13 @@ class NovaNotifications(private val context: Context) {
         const val CHANNEL_STATUS = "nova_status"
         const val CHANNEL_LAUNCH = "nova_launch"
         const val CHANNEL_ALERTS = "nova_alerts"
+        const val CHANNEL_ROUTINES = "nova_routines"
+        const val CHANNEL_ROUTINES_QUIET = "nova_routines_quiet"
         const val STATUS_ID = 1
         const val RESTART_ID = 2
         const val KEY_TEXT_REPLY = "nova_text_reply"
         private const val LAUNCH_ID_BASE = 1000
+        private const val ROUTINE_ID_BASE = 100_000
         private const val LAUNCH_TIMEOUT_MS = 60_000L
     }
 }

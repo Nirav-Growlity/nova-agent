@@ -53,7 +53,7 @@ class MemoryRulesTest {
     }
 
     @Test fun `dates and grouped amounts are not phone numbers`() {
-        for (text in listOf("15/1/2026", "15/01/2026", "15.01.2026", "15-01-2026", "12,50,000", "1,00,00,000", "1,234,567", "budget 12,50,000 rupees"))
+        for (text in listOf("15/1/2026", "15/01/2026", "15.01.2026", "15-01-2026", "12,50,000", "1,00,00,000", "1,234,567", "budget 12,50,000 rupees", "2026-12-09"))
             assertFalse(text, MemoryRules.hasPhoneNumber(text))
         // Not date- or amount-shaped, so still numbers.
         for (text in listOf("080-2345-6789", "98765,43210", "15/01/20261"))
@@ -70,7 +70,7 @@ class MemoryRulesTest {
 
     @Test fun `ordinary Hindi words are not secrets`() {
         // आधार alone means "basis"; पिन कोड is the postal code.
-        for (text in listOf("इसका आधार", "पिन कोड 560034", "पिनकोड", "मेरा जिम", "कल्ट, एचएसआर लेआउट"))
+        for (text in listOf("इसका आधार", "इसे गुप्त रखना", "पिन कोड 560034", "पिनकोड", "मेरा जिम", "कल्ट, एचएसआर लेआउट"))
             assertFalse(text, MemoryRules.hasSecret(text))
     }
 

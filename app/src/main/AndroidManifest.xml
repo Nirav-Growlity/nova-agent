@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- M7 routine triggers: re-arm after a reboot; exact times when the user allows "Alarms & reminders" -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- CALL_PHONE would otherwise hide Nova from devices without telephony -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -135,6 +138,29 @@
             android:turnScreenOn="true"
             android:taskAffinity="com.nova.agent.trampoline"
             android:theme="@style/Theme.Nova.Trampoline" />
+
+        <!-- M7: the tap on "… is ready. Tap to run." Not shown over the lock screen: unlock first. -->
+        <activity
+            android:name=".routines.triggers.RoutineTapActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.nova.agent.routinetap"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- M7: the trigger alarm, and re-arming after boot, app update, clock and time-zone changes.
+             Not exported: system broadcasts and Nova's own alarm only. -->
+        <receiver
+            android:name=".routines.triggers.TriggerReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".service.VoiceService"

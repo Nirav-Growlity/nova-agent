@@ -122,14 +122,14 @@ class ActivityLauncher(
                 LaunchPath.ASSISTANT ->
                     if (assistant && startConfirmed(target) { context.startActivity(it) }) {
                         LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
-                    } else null.also { blocked += path }
+                    } else { if (assistant) blocked += path; null }
                 LaunchPath.FULL_SCREEN_INTENT -> {
                     notifications.postLaunch(label, target, fullScreen = true)
                     LaunchResult(path, started = true, needsUserTap = false, behindLock = lockState.isDeviceLocked)
                 }
                 LaunchPath.OVERLAY ->
                     if (launchWithOverlay(target)) LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
-                    else null.also { blocked += path }
+                    else { blocked += path; null }
                 LaunchPath.TAP_NOTIFICATION -> {
                     val lockedOrOff = screenOff || locked
                     notifications.postLaunch(label, target, fullScreen = !lockedOrOff && canUseFullScreenIntent)

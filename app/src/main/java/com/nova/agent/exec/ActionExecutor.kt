@@ -83,6 +83,16 @@ class ActionExecutor(
             is PolicyDecision.Allow -> Unit
         }
 
+        // A routine trigger running on its own (M7): nobody would see the cancel window, so an action
+        // that announces itself first (navigation, a call) needs the user.
+        if (context.unattended && plan.cancelWindowAnnouncement != null) {
+            log.add(NovaEvent.Policy(plan.request.summary, "Deny", "routine trigger, nobody there: cancel window"))
+            return ToolOutcome(
+                "Not done: this step needs the user.", isError = true, status = OutcomeStatus.DENIED,
+                userSummary = ActionPolicy.UNATTENDED_MESSAGE,
+            )
+        }
+
         plan.cancelWindowAnnouncement?.let { announcement ->
             if (!host.cancelWindow(announcement)) {
                 return ToolOutcome("The user cancelled; nothing was done. Acknowledge with a word or two.", status = OutcomeStatus.CANCELLED)

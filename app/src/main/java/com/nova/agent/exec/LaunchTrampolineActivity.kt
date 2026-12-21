@@ -26,6 +26,9 @@ class LaunchTrampolineActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (ackId == NO_ACK || launched || isFinishing) return
+        // Locked since the launcher looked: the target would be blocked behind the keyguard, so don't
+        // claim; the ack times out and the launcher uses the next path (full-screen or tap).
+        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) { launched = true; finish(); return }
         if (graph.launchAcks.claim(ackId)) launchTarget() else { launched = true; finish() }
     }
 

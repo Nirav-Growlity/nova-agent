@@ -173,4 +173,74 @@ class RoutineRulesTest {
         assertTrue("expected valid, got $v", v is RoutineRules.Result.Valid)
         return (v as RoutineRules.Result.Valid).routine
     }
+    // --- triggers (M7) ---------------------------------------------------------------------
+
+    private val india = java.time.ZoneId.of("Asia/Kolkata")
+    private val monday6am = java.time.ZonedDateTime.of(2026, 12, 21, 6, 0, 0, 0, india)
+    private val saving = RoutineEnv(apps, contacts, savingAt = monday6am, places = listOf("home", "work"), pinnedPlaces = setOf("home"))
+    private val weekdays = setOf(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.FRIDAY)
+    private fun weekly(h: Int = 7, days: Set<java.time.DayOfWeek> = weekdays, safe: Boolean = false) =
+        RoutineTrigger(TriggerEvent.Weekly(java.time.LocalTime.of(h, 0), days), safe)
+
+    @Test fun `triggers round trip in the file, and files without one still load`() {
+        val list = listOf(
+            goodMorning.copy(trigger = weekly(safe = true)),
+            goodMorning.copy(id = "r2", name = "Leave", trigger = RoutineTrigger(TriggerEvent.Once(java.time.LocalDate.of(2026, 12, 21), java.time.LocalTime.of(18, 30)))),
+            goodMorning.copy(id = "r3", name = "Arrive\tat work", trigger = RoutineTrigger(TriggerEvent.Place("my\twork", arriving = true))),
+            goodMorning.copy(id = "r4", name = "Leave home", trigger = RoutineTrigger(TriggerEvent.Place("home", arriving = false))),
+            goodMorning.copy(id = "r5", name = "No trigger"),
+        )
+        assertEquals(list, Routines.decode(Routines.encode(list)))
+        // A v0.6 file has no T lines.
+        assertEquals(null, Routines.decode("R\tr1\tGood morning\nS\tnext_alarm").single().trigger)
+        // A broken T line is dropped, the routine kept.
+        assertEquals(null, Routines.decode("R\tr1\tGood morning\nT\tweekly\t99:99\tMON\nS\tnext_alarm").single().trigger)
+    }
+
+    private fun triggerProblems(r: Routine, e: RoutineEnv = saving) = problems(r, e = e).filter { it.trigger }
+
+    @Test fun `a time trigger needs a day, and a once trigger must be ahead`() {
+        assertEquals(RoutineRules.NO_DAYS, triggerProblems(goodMorning.copy(trigger = weekly(days = emptySet()))).single().message)
+        val past = RoutineTrigger(TriggerEvent.Once(java.time.LocalDate.of(2026, 12, 21), java.time.LocalTime.of(5, 30)))
+        assertEquals(RoutineRules.TIME_PASSED, triggerProblems(goodMorning.copy(trigger = past)).single().message)
+        val ahead = RoutineTrigger(TriggerEvent.Once(java.time.LocalDate.of(2026, 12, 21), java.time.LocalTime.of(18, 30)))
+        assertEquals(ahead, (RoutineRules.validate(goodMorning.copy(trigger = ahead), emptyList(), saving) as RoutineRules.Result.Valid).routine.trigger)
+    }
+
+    @Test fun `run without asking only for routines whose every step is simple`() {
+        val simple = Routine("r", "Morning news", listOf(step("next_alarm"), step("media_control", "command" to "pause")), weekly(safe = true))
+        assertEquals(true, (RoutineRules.validate(simple, emptyList(), saving) as RoutineRules.Result.Valid).routine.trigger!!.runSafeSteps)
+        assertEquals(RoutineRules.NOT_SIMPLE, triggerProblems(goodMorning.copy(trigger = weekly(safe = true))).single().message)
+    }
+
+    @Test fun `a place trigger needs a remembered place with its location set`() {
+        fun place(name: String) = goodMorning.copy(trigger = RoutineTrigger(TriggerEvent.Place(name, arriving = true)))
+        assertTrue(triggerProblems(place("gym")).single().message.contains("doesn't know a place called gym"))
+        assertTrue(triggerProblems(place("work")).single().message.contains("where work is"))
+        assertEquals("home", (RoutineRules.validate(place("Home"), emptyList(), saving) as RoutineRules.Result.Valid).routine.trigger!!.event.let { (it as TriggerEvent.Place).place })
+    }
+
+    @Test fun `command words can't be a routine's whole name`() {
+        for (name in listOf("music", "Play music", "call", "stop", "cancel", "set alarm", "Nova")) {
+            assertTrue(name, problems(goodMorning.copy(name = name), e = saving).any { it.step == null && it.message == RoutineRules.COMMAND_NAME })
+        }
+        valid(goodMorning.copy(name = "Good night music"))
+        assertTrue(RoutineRules.validate(goodMorning.copy(name = "Night music"), emptyList(), saving) is RoutineRules.Result.Valid)
+    }
+
+    @Test fun `on load a routine keeps a once trigger that has passed, and a bad trigger is cleared, not the routine`() {
+        val past = goodMorning.copy(trigger = RoutineTrigger(TriggerEvent.Once(java.time.LocalDate.of(2020, 1, 1), java.time.LocalTime.of(7, 0))))
+        assertEquals(past, (RoutineRules.validate(past, emptyList(), RoutineEnv.STRUCTURE_ONLY) as RoutineRules.Result.Valid).routine)
+        val noDays = goodMorning.copy(trigger = weekly(days = emptySet()))
+        assertEquals(null, (RoutineRules.validate(noDays, emptyList(), RoutineEnv.STRUCTURE_ONLY) as RoutineRules.Result.Valid).routine.trigger)
+        val optIn = goodMorning.copy(trigger = weekly(safe = true))
+        assertEquals(weekly(safe = false), (RoutineRules.validate(optIn, emptyList(), RoutineEnv.STRUCTURE_ONLY) as RoutineRules.Result.Valid).routine.trigger)
+        // An old routine called "music" still loads; the command-word rule is for new names.
+        assertTrue(RoutineRules.validate(goodMorning.copy(name = "music"), emptyList(), RoutineEnv.STRUCTURE_ONLY) is RoutineRules.Result.Valid)
+    }
+
+    @Test fun `saving keeps the trigger`() {
+        val r = goodMorning.copy(trigger = weekly())
+        assertEquals(weekly(), (RoutineRules.validate(r, emptyList(), saving) as RoutineRules.Result.Valid).routine.trigger)
+    }
 }

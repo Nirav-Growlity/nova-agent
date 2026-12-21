@@ -68,16 +68,18 @@ object MemoryRules {
      * Digit runs long enough to be a number that are really something else:
      * - a house number of up to 3 digits, a comma, then a 6-digit PIN code ("12,560034"); a space
      *   instead of the comma stays a number (it could be an 8-digit landline);
-     * - a date: d/m/yy(yy) with one separator, `/`, `.` or `-` ("15/1/2026");
+     * - a date: d/m/yy(yy) or yyyy-mm-dd with one separator, `/`, `.` or `-` ("15/1/2026", "2026-12-09");
      * - an amount grouped by commas, Indian ("12,50,000") or Western ("1,234,567").
      * [seps] may have one more entry than [groups] (joiners after the last digit), which is ignored.
      */
     private fun isNotANumber(groups: List<String>, seps: List<String>): Boolean {
         val between = seps.take(groups.size - 1)
         if (groups.size == 2 && between == listOf(",") && groups[0].length <= 3 && groups[1].length == 6 && groups[1][0] in '1'..'8') return true
-        if (groups.size == 3 && between.distinct().size == 1 && between[0].length == 1 && between[0][0] in "/.-" &&
-            groups[0].length in 1..2 && groups[1].length in 1..2 && groups[2].length in setOf(2, 4)
-        ) return true
+        if (groups.size == 3 && between.distinct().size == 1 && between[0].length == 1 && between[0][0] in "/.-") {
+            val dmy = groups[0].length in 1..2 && groups[1].length in 1..2 && groups[2].length in setOf(2, 4)
+            val ymd = groups[0].length == 4 && groups[1].length in 1..2 && groups[2].length in 1..2
+            if (dmy || ymd) return true
+        }
         if (groups.size >= 2 && between.all { it == "," }) {
             val rest = groups.drop(1)
             val indian = groups[0].length in 1..2 && rest.dropLast(1).all { it.length == 2 } && rest.last().length == 3
@@ -100,7 +102,7 @@ object MemoryRules {
      * keeps only Latin letters). आधार alone means "basis", so only with कार्ड / नंबर / संख्या.
      */
     private val hindiSecrets = listOf(
-        "आधार\\s*(कार्ड|नंबर|संख्या)", "पैन\\s*(कार्ड|नंबर)", "खाता\\s*(संख्या|नंबर)", "टोकन", "गुप्त\\s*(कोड|संख्या|अंक)?",
+        "आधार\\s*(कार्ड|नंबर|संख्या)", "पैन\\s*(कार्ड|नंबर)", "खाता\\s*(संख्या|नंबर)", "टोकन", "गुप्त\\s*(कोड|संख्या|अंक)",
     ).map { Regex("(?<![\\p{L}\\p{M}])(?:$it)(?![\\p{L}\\p{M}])") }
 
     fun hasSecret(text: String): Boolean {
