@@ -8,11 +8,12 @@ import com.nova.agent.core.Fuzzy
  * prompt text: even if Claude is talked into a payment step, this class refuses it.
  *
  * Order matters:
- *  1. FORBIDDEN checks (payment apps, payment buttons, secret fields) win over everything.
+ *  1. FORBIDDEN checks (payment apps, payment buttons, secret fields, and for screen actions
+ *     permission/installer/system screens) win over everything.
  *  2. Typed commands need an unlocked phone.
  *  3. Learning a correction needs the user's own words and no untrusted text in the session.
- *  4. Escalation to SENSITIVE: UI text (e.g. a "Send" button), or personal content read out by
- *     voice through the phone speaker.
+ *  4. Escalation to SENSITIVE: UI text (e.g. a "Send" button), any screen action in system
+ *     Settings, or personal content read out by voice through the phone speaker.
  *  5. Voice that might not be the owner (low speaker confidence, whispers) is limited to SAFE,
  *     and can't have personal content read or teach names either.
  *  6. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode or when the voice
@@ -39,9 +40,10 @@ class ActionPolicy(
         request.learnsFrom?.let { heard -> learningRefusal(heard, context)?.let { return it } }
 
         val escalated = request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
+        val inSettings = request.drivesScreen && PaymentDenylist.isSystemSettingsPackage(request.targetPackage)
         // Before the confidence check, so a doubtful voice can't have messages read out loud either.
         val readAloud = request.readsPersonalContent && context.channel.isVoice && context.audioMode == AudioMode.PHONE
-        val tier = if ((escalated || readAloud) && request.declaredTier == ActionTier.SAFE) ActionTier.SENSITIVE else request.declaredTier
+        val tier = if ((escalated || inSettings || readAloud) && request.declaredTier == ActionTier.SAFE) ActionTier.SENSITIVE else request.declaredTier
 
         // Reading personal content and learning names are SAFE but still need a voice that is
         // probably the owner's: a locked-phone push-to-talk or a stranger gets neither.
@@ -69,6 +71,7 @@ class ActionPolicy(
                     requireUnlock = context.audioMode == AudioMode.PHONE || unchecked,
                     reason = when {
                         escalated -> "SENSITIVE (irreversible UI action)"
+                        inSettings -> "SENSITIVE (changing system settings)"
                         readAloud -> "SENSITIVE (personal content aloud in Phone mode)"
                         unchecked -> "SENSITIVE (voice command not checked: needs unlock)"
                         else -> "SENSITIVE"
@@ -139,6 +142,9 @@ class ActionPolicy(
         request.uiTexts.firstOrNull(PaymentDenylist::isPaymentUiText)?.let {
             return PAYMENT_MESSAGE to "payment UI element \"$it\""
         }
+        if (request.drivesScreen && PaymentDenylist.isGuardedSystemPackage(request.targetPackage)) {
+            return SYSTEM_SCREEN_MESSAGE to "system screen ${request.targetPackage}"
+        }
         if (request.isPasswordField) return SECRET_FIELD_MESSAGE to "password field"
         request.fieldHints.firstOrNull(PaymentDenylist::isSecretField)?.let {
             return SECRET_FIELD_MESSAGE to "secret field \"$it\""
@@ -153,5 +159,6 @@ class ActionPolicy(
         const val MIN_LEARNED_LENGTH = 3
         const val PAYMENT_MESSAGE = "That's a payment step, over to you."
         const val SECRET_FIELD_MESSAGE = "That's a password or code field, over to you."
+        const val SYSTEM_SCREEN_MESSAGE = "That's a permission or system screen, over to you."
     }
 }

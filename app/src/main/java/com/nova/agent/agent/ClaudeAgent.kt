@@ -1,13 +1,6 @@
 package com.nova.agent.agent
 
 import com.anthropic.client.AnthropicClient
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.errors.AnthropicIoException
-import com.anthropic.errors.AnthropicServiceException
-import com.anthropic.errors.OverloadedException
-import com.anthropic.errors.PermissionDeniedException
-import com.anthropic.errors.RateLimitException
-import com.anthropic.errors.UnauthorizedException
 import com.anthropic.models.messages.CacheControlEphemeral
 import com.anthropic.models.messages.ContentBlockParam
 import com.anthropic.models.messages.Message
@@ -21,10 +14,7 @@ import com.nova.agent.core.EventLog
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.exec.ActionExecutor
 import com.nova.agent.exec.InteractionHost
-import com.nova.agent.security.Secret
-import com.nova.agent.security.SecretStore
 import com.nova.agent.tools.ToolRegistry
-import java.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
@@ -37,13 +27,11 @@ data class AgentReply(val text: String, val stopReason: String)
  * action. Conversation history is kept for a few minutes so follow-ups have context.
  */
 class ClaudeAgent(
-    private val secrets: SecretStore,
+    private val clients: ClaudeClients,
     private val registry: ToolRegistry,
     private val executor: ActionExecutor,
     private val log: EventLog,
 ) {
-    private var client: AnthropicClient? = null
-    private var clientKeyHash = 0
     private val history = mutableListOf<MessageParam>()
     private var lastActivity = 0L
     /** What ActionPolicy must know about the whole session, not just one request. */
@@ -174,28 +162,9 @@ class ClaudeAgent(
         while (history.size > size) history.removeAt(history.lastIndex)
     }
 
-    private suspend fun clientOrNull(): AnthropicClient? {
-        val key = secrets.get(Secret.CLAUDE_API_KEY) ?: return null
-        if (client == null || key.hashCode() != clientKeyHash) {
-            client?.close()
-            client = AnthropicOkHttpClient.builder()
-                .apiKey(key)
-                .timeout(Duration.ofSeconds(20))
-                .maxRetries(1)
-                .build()
-            clientKeyHash = key.hashCode()
-        }
-        return client
-    }
+    private suspend fun clientOrNull(): AnthropicClient? = clients.get()
 
-    private fun errorMessage(e: Exception): String = when (e) {
-        is UnauthorizedException, is PermissionDeniedException -> "My Claude API key was rejected. Check it in settings."
-        is RateLimitException -> "Claude is rate limiting me. Try again in a moment."
-        is OverloadedException -> "Claude is overloaded right now. Try again shortly."
-        is AnthropicServiceException -> "Claude returned an error (${e.statusCode()})."
-        is AnthropicIoException -> "I can't reach Claude. Check your internet connection."
-        else -> "Something went wrong talking to Claude."
-    }
+    private fun errorMessage(e: Exception): String = ClaudeClients.errorMessage(e)
 
     /** Settings "Test Claude" button: a one-off request outside the conversation. */
     suspend fun ping(): String = withContext(Dispatchers.IO) {

@@ -23,6 +23,11 @@ data class ActionRequest(
     val readsPersonalContent: Boolean = false,
     /** Saves a learned correction; this is the misheard text it learns from. */
     val learnsFrom: String? = null,
+    /**
+     * Nova is reading or driving another app's screen through the accessibility service (M5).
+     * Permission, installer and system screens are then off limits, and Settings needs a yes.
+     */
+    val drivesScreen: Boolean = false,
 )
 
 /** Who is asking, and in what situation. */

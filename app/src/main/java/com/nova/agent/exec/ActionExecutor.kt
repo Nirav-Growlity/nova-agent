@@ -9,6 +9,7 @@ import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.policy.PolicyDecision
+import com.nova.agent.tools.ActionScope
 import com.nova.agent.tools.ToolInput
 import com.nova.agent.tools.ToolOutcome
 import com.nova.agent.tools.ToolPlan
@@ -81,7 +82,7 @@ class ActionExecutor(
         }
         host.onActionEvent(plan.request.summary)
         return try {
-            plan.execute()
+            plan.execute(ActionScope(host, session))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // keep "Stop" / cancel working
         } catch (e: Exception) {

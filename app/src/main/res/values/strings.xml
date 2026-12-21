@@ -2,4 +2,6 @@
     <string name="app_name">Nova</string>
     <string name="share_label">Send to Nova</string>
     <string name="widget_description">Type or talk to Nova</string>
+    <string name="a11y_summary">Lets Nova use other apps for you when you ask</string>
+    <string name="a11y_description">When you ask Nova to do something in an app (\"search Swiggy for paneer pizza\", \"turn on dark mode\"), Nova reads what is on screen and taps, types and scrolls for you. It can see the text and buttons of the app in front, and takes a screenshot when an app has no readable text. What it sees goes to Claude only during a task you asked for. Nova asks before anything that sends, posts, deletes, books or changes settings, never pays, never types passwords or codes, and never reads payment or banking apps. While it works, a card says \"Nova is acting\"; touch the screen anywhere or press any button to stop it.</string>
 </resources>
