@@ -19,12 +19,16 @@ class TriggerReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val graph = context.graph
         graph.scope.launch {
-            graph.rearmPlaces(reason, force = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
             try {
-                graph.triggers.rearm(reason)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                graph.log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
+                // Time first (quick and due now), then places, which may wait for a fix. Both finish
+                // before the broadcast does, so Android doesn't kill the process half-way.
+                try {
+                    graph.triggers.rearm(reason)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    graph.log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
+                }
+                graph.rearmPlacesNow(reason, force = intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED)
             } finally {
                 pending.finish()
             }

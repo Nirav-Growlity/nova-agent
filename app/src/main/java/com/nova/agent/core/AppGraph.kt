@@ -230,13 +230,16 @@ class AppGraph(context: Context) {
 
     /** Re-arms place triggers; [force] after a reboot or an app update, which clear them. */
     fun rearmPlaces(reason: String, force: Boolean = false) {
-        scope.launch {
-            try {
-                fences.rearm(reason, force)
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                log.error("TRIGGER place re-arm failed (${e.javaClass.simpleName})")
-            }
+        scope.launch { rearmPlacesNow(reason, force) }
+    }
+
+    /** Re-arms place triggers and returns when done (a receiver waits for this before finishing). */
+    suspend fun rearmPlacesNow(reason: String, force: Boolean = false) {
+        try {
+            fences.rearm(reason, force)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log.error("TRIGGER place re-arm failed (${e.javaClass.simpleName})")
         }
     }
 
