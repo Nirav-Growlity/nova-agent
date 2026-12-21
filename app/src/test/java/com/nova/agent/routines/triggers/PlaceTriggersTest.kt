@@ -93,13 +93,14 @@ class PlaceTriggersTest {
     private var places = listOf(home)
     private var pins = listOf(pin)
     private var allowed = true
+    private var known = true
     private var inside: Boolean? = false
     private var now = 10 * 60 * 60_000L
     private val fired = mutableListOf<String>()
     private val log = EventLog()
 
     private val scheduler = FenceScheduler(
-        routines = { routines.toList() }, places = { places }, pins = { pins },
+        routines = { routines.toList() }, places = { places }, pins = { pins }, placesKnown = { known },
         port = fences, state = state, allowed = { allowed }, insideNow = { _, _, _ -> inside },
         fire = { fired += it.name }, clock = { now }, log = log,
     )
@@ -203,5 +204,14 @@ class PlaceTriggersTest {
         val before = log.events.value.size
         scheduler.rearm("resume")
         assertEquals(before, log.events.value.size)
+    }
+
+    @Test fun `unreadable memory leaves the fences alone`() = runTest {
+        routines += arrive()
+        scheduler.rearm("saved")
+        known = false; places = emptyList()
+        scheduler.rearm("memory unreadable")
+        assertEquals(1, fences.registered.size)
+        assertTrue("r1" in state.saved)
     }
 }

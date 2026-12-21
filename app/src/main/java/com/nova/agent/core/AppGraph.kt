@@ -218,6 +218,7 @@ class AppGraph(context: Context) {
         routines = { routines.awaitLoaded(); routines.routines() },
         places = { memory.awaitLoaded(); memory.places() },
         pins = { pins.awaitLoaded(); pins.pins() },
+        placesKnown = { memory.isReadable },
         port = AndroidFences(app, locator, log),
         state = FencePrefs(app),
         allowed = { locator.hasFine && locator.hasBackground },

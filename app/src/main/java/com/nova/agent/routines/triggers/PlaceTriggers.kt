@@ -106,6 +106,8 @@ class FenceScheduler(
     private val routines: suspend () -> List<Routine>,
     private val places: suspend () -> List<SavedPlace>,
     private val pins: suspend () -> List<PlacePin>,
+    /** False when memory couldn't be read: no places then means "unknown", so fences are left alone. */
+    private val placesKnown: () -> Boolean,
     private val port: FencePort,
     private val state: FenceStatePort,
     /** Fine and background location are granted. */
@@ -116,31 +118,41 @@ class FenceScheduler(
     private val clock: () -> Long,
     private val log: EventLog,
 ) {
+    /** Guards the state file; held only briefly so a proximity event is never kept waiting on a location fix. */
     private val lock = Mutex()
+    private val rearmLock = Mutex()
 
     private data class Fence(val routine: Routine, val pin: PlacePin, val arriving: Boolean, val signature: String)
 
-    suspend fun rearm(reason: String, force: Boolean = false) = lock.withLock {
+    suspend fun rearm(reason: String, force: Boolean = false) = rearmLock.withLock {
+        if (!placesKnown()) return@withLock
         val wanted = if (allowed()) fences() else emptyMap()
-        val before = state.load()
-        val after = HashMap<String, FenceState>()
-        val removed = before.keys - wanted.keys
-        removed.forEach { port.remove(it) }
-        var added = 0
-        for ((id, f) in wanted) {
-            val prev = before[id]?.takeIf { it.signature == f.signature }
-            if (prev != null && !force && port.isRegistered(id)) {
-                after[id] = prev
-                continue
-            }
-            port.remove(id)
-            port.add(id, f.pin.lat, f.pin.lon, RADIUS_M)
-            after[id] = PlaceGate.armed(f.signature, insideNow(f.pin.lat, f.pin.lon, RADIUS_M), prev?.lastFire ?: 0L)
-            added++
+        val toAdd = lock.withLock { state.load() }.let { before ->
+            wanted.filter { (id, f) -> force || before[id]?.signature != f.signature || !port.isRegistered(id) }
         }
-        if (after != before) state.save(after)
+        // A fresh fix can take seconds: found before the state lock, so arrivals aren't held up meanwhile.
+        val inside = toAdd.mapValues { (_, f) -> insideNow(f.pin.lat, f.pin.lon, RADIUS_M) }
+        val removed = lock.withLock {
+            // Fences are added under the lock with their state, so the arm-time report sees the new gate.
+            val before = state.load()
+            val removed = before.keys - wanted.keys
+            removed.forEach { port.remove(it) }
+            val after = HashMap<String, FenceState>()
+            for ((id, f) in wanted) {
+                val prev = before[id]?.takeIf { it.signature == f.signature }
+                if (id !in toAdd && prev != null) {
+                    after[id] = prev
+                    continue
+                }
+                port.remove(id)
+                port.add(id, f.pin.lat, f.pin.lon, RADIUS_M)
+                after[id] = PlaceGate.armed(f.signature, inside[id], before[id]?.lastFire ?: 0L)
+            }
+            if (after != before) state.save(after)
+            removed
+        }
         // Logged only when something changed: a resume that changes nothing stays quiet.
-        if (added == 0 && removed.isEmpty()) return@withLock
+        if (toAdd.isEmpty() && removed.isEmpty()) return@withLock
         if (wanted.isEmpty() && !allowed() && placeTriggers().isNotEmpty()) {
             log.info("TRIGGER place triggers need location \"Allow all the time\" ($reason)")
         } else {

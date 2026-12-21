@@ -261,7 +261,7 @@ private fun PlaceChooser(
     } else {
         Hint(
             "Set where $name is: go there and tap Use where I am now. Nova reads your location when you tap it, " +
-                "and when it sets up a place trigger, to know if you're already there. It stays on this phone and is never sent to Claude.",
+                "and when it sets up a place trigger (also after a restart or update), to know if you're already there. It stays on this phone and is never sent to Claude.",
             Nova.textFaint,
         )
     }

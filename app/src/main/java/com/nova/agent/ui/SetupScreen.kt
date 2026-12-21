@@ -246,7 +246,7 @@ fun SetupScreen(graph: AppGraph) {
             }, tone = Tone.Tonal)
             CheckRow("Location, all the time", fineLocation && backgroundLocation, "Only for arrive and leave routines")
             Hint(
-                "Nova reads where you are when you tap Use where I am now at a place, and when it sets up a place trigger, " +
+                "Nova reads where you are when you tap Use where I am now at a place, and when it sets up a place trigger (also after a restart or update), " +
                     "to know if you're already there. Android tells Nova when you cross that place's edge. The location stays on this phone, encrypted. It is never sent to Claude or written to " +
                     "Nova's logs. On phones with Google Play services, Android's location itself comes from Google's location service.",
             )
