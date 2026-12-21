@@ -20,6 +20,9 @@ import com.nova.agent.core.Fuzzy
  *     and can't have personal content read or teach names either.
  *  6. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode or when the voice
  *     command itself wasn't checked (Direct recognizer mode, or voice check off).
+ *
+ * A routine trigger running on its own (M7, [PolicyContext.unattended]) is not the user: after the
+ * FORBIDDEN checks, anything but a plain SAFE action is refused, never asked (see [unattendedRefusal]).
  */
 class ActionPolicy(
     private val lowConfidenceThreshold: Float = LOW_CONFIDENCE,
@@ -30,6 +33,8 @@ class ActionPolicy(
         forbiddenReason(request)?.let { (message, reason) ->
             return PolicyDecision.Deny(message, reason, forbidden = true)
         }
+
+        if (context.unattended) unattendedRefusal(request, context)?.let { return it }
 
         if (context.channel.isText && context.deviceLocked) {
             return PolicyDecision.Deny(
@@ -88,6 +93,27 @@ class ActionPolicy(
             }
             ActionTier.FORBIDDEN -> PolicyDecision.Deny(PAYMENT_MESSAGE, "declared FORBIDDEN", forbidden = true)
         }
+    }
+
+    /**
+     * Nobody can confirm, unlock or answer, so only what the user would get without being asked is
+     * allowed: SAFE after escalation (a "Send" button makes a tap SENSITIVE), nothing personal read
+     * out, no screen driving, no memory, no learning, nothing that needs the user's own words; and
+     * only on an unlocked phone (nothing happens behind the lock screen) outside quiet hours.
+     */
+    private fun unattendedRefusal(request: ActionRequest, context: PolicyContext): PolicyDecision.Deny? {
+        val why = when {
+            context.deviceLocked -> "phone locked"
+            context.quietHours -> "quiet hours"
+            request.declaredTier != ActionTier.SAFE -> "${request.declaredTier} needs the user"
+            request.uiTexts.any(PaymentDenylist::isSensitiveUiText) -> "irreversible UI action needs the user"
+            request.readsPersonalContent -> "personal content needs the user"
+            request.drivesScreen -> "screen actions need the user"
+            request.savesMemory || request.learnsFrom != null -> "memory needs the user"
+            request.requiredUserWords != null -> "needs the user's own words"
+            else -> return null
+        }
+        return PolicyDecision.Deny(UNATTENDED_MESSAGE, "routine trigger, nobody there: $why", forbidden = false)
     }
 
     /**
@@ -184,7 +210,8 @@ class ActionPolicy(
         const val SECRET_FIELD_MESSAGE = "That's a password or code field, over to you."
         const val SYSTEM_SCREEN_MESSAGE = "That's a permission or system screen, over to you."
         const val MEMORY_UNTRUSTED_MESSAGE =
-            "I won't remember or forget things right after reading messages or another app's screen. Ask me again in a few minutes."
+            "I won't remember, forget or save routines right after reading messages or another app's screen. Ask me again in a few minutes."
         const val OWN_WORDS_MESSAGE = "I can only do that for something you said yourself."
+        const val UNATTENDED_MESSAGE = "That step needs you, so it didn't run on its own."
     }
 }

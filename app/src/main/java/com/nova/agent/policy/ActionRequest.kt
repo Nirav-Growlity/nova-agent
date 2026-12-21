@@ -61,6 +61,14 @@ data class PolicyContext(
     val userWords: List<String> = emptyList(),
     /** What the user said or typed in the current request only (all speech alternatives, plus answers). */
     val turnWords: List<String> = emptyList(),
+    /** The user's remembered quiet hours cover now (M6 preference). */
+    val quietHours: Boolean = false,
+    /**
+     * Nobody is there: a routine trigger is running its simple steps on its own (M7, the per-routine
+     * opt-in). Only plain SAFE actions are allowed, on an unlocked phone outside quiet hours, and
+     * nothing is ever turned into a question.
+     */
+    val unattended: Boolean = false,
 )
 
 sealed class PolicyDecision {

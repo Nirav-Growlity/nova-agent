@@ -26,11 +26,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nova.agent.core.AppGraph
 import com.nova.agent.routines.Routine
-import com.nova.agent.routines.RoutineEnv
 import com.nova.agent.routines.RoutineRules
 import com.nova.agent.routines.RoutineStep
 import com.nova.agent.routines.RoutineSteps
 import com.nova.agent.routines.StepField
+import com.nova.agent.routines.TriggerEvent
+import com.nova.agent.routines.triggers.TriggerFire
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 
 /**
@@ -77,6 +80,7 @@ fun RoutinesScreen(graph: AppGraph, onBack: () -> Unit, onRun: (Routine) -> Unit
         routines.forEachIndexed { i, r ->
             Panel(Modifier.enter(i + 1)) {
                 PanelTitle(r.name, NovaIcons.Layers)
+                r.trigger?.let { Hint(triggerSummary(it), Nova.textFaint) }
                 r.steps.forEachIndexed { n, step -> Hint("${n + 1}. ${RoutineSteps.describe(step)}") }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NovaButton("Run now", { onRun(r) }, tone = Tone.Tonal, icon = NovaIcons.Play)
@@ -105,6 +109,15 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
     val steps = remember(original) { mutableStateListOf<RoutineStep>().apply { addAll(original.steps) } }
     var problems by remember(original) { mutableStateOf<List<RoutineRules.Problem>>(emptyList()) }
     var saving by remember { mutableStateOf(false) }
+    // A once trigger that has already fired isn't carried into the editor.
+    var trigger by remember(original) {
+        mutableStateOf(original.trigger?.takeUnless { t ->
+            val e = t.event
+            e is TriggerEvent.Once && !ZonedDateTime.of(e.date, e.time, ZoneId.systemDefault()).isAfter(ZonedDateTime.now())
+        })
+    }
+    var triggerValid by remember(original) { mutableStateOf(true) }
+    val passedOnce = original.trigger != null && trigger == null
 
     ScreenColumn(
         title = if (original.id.isBlank()) "New routine" else "Edit routine",
@@ -114,7 +127,7 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
             NovaField(
                 name, { name = it; problems = problems.filter { p -> p.step != null } }, "good morning",
                 label = "Name, as you'll say it",
-                error = problems.filter { it.step == null }.joinToString("\n") { it.message }.ifEmpty { null },
+                error = problems.filter { it.step == null && !it.trigger }.joinToString("\n") { it.message }.ifEmpty { null },
             )
         }
 
@@ -161,22 +174,35 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
             }
         }
 
+        if (passedOnce) Hint("This routine's one-time start has passed, so saving removes it. Set a new time below.", Nova.textFaint)
+        RoutineTriggerSection(
+            graph, trigger, steps.toList(), problems.filter { it.trigger }.map { it.message },
+            onChange = { trigger = it; problems = problems.filter { p -> !p.trigger } },
+            onValid = { triggerValid = it },
+            modifier = Modifier.enter(steps.size + 3),
+        )
+
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             NovaButton("Save routine", {
                 saving = true
                 scope.launch {
-                    val contacts = graph.contacts.contacts()
-                    val env = RoutineEnv(graph.installedApps.list(), contacts.map { it.name }.distinct(), contacts.groupBy({ it.name }, { it.phones }).mapValues { (_, p) -> p.flatten() })
-                    val result = runCatching { graph.routines.save(original.copy(name = name, steps = steps.toList()), env) }
+                    val list = steps.toList()
+                    // Steps changed after the opt-in was set: it only covers simple steps.
+                    val t = trigger?.let { if (it.runSafeSteps && !TriggerFire.canRunAlone(list)) it.copy(runSafeSteps = false) else it }
+                    val result = runCatching { graph.routineChecker.save(original.copy(name = name, steps = list, trigger = t)) }
                     saving = false
                     result.fold(
                         onSuccess = { found -> if (found.isEmpty()) onClose() else problems = found },
                         onFailure = { problems = listOf(RoutineRules.Problem(null, it.message ?: "Couldn't save the routine.")) },
                     )
                 }
-            }, tone = Tone.Primary, icon = NovaIcons.Check, enabled = name.isNotBlank() && steps.isNotEmpty(),
+            }, tone = Tone.Primary, icon = NovaIcons.Check, enabled = name.isNotBlank() && steps.isNotEmpty() && triggerValid,
                 busy = saving, busyLabel = "Checking…",
-                disabledReason = if (name.isBlank()) "Name the routine first" else "Add at least one step first")
+                disabledReason = when {
+                    name.isBlank() -> "Name the routine first"
+                    steps.isEmpty() -> "Add at least one step first"
+                    else -> "Enter the time first"
+                })
             NovaButton("Cancel", onClose, tone = Tone.Ghost)
         }
         Hint("Nova checks apps and contacts when you save. Payment apps, passwords, PINs and phone numbers can't be in a routine.", Nova.textFaint)

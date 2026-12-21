@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import com.nova.agent.routines.RunRoutineTool
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -406,23 +407,72 @@ class NovaPipeline(
      * Settings → Routines → Run now. Runs as a typed request on the chat channel through the same
      * run_routine tool and ActionExecutor (so the typed-while-locked rule, the own-words check and
      * every step's own policy check apply), without a Claude turn: the result is shown as is.
+     * The routine is named by [id], so a rename or a namesake can't run a different one.
      */
-    fun runRoutineNow(name: String) {
+    fun runRoutineNow(id: String, name: String) {
         if (_state.value == PipelineState.ENROLLING) return
+        scope.launch { runExclusive(locked = false) { routineRun(id, name) } }
+    }
+
+    /**
+     * The tap on a trigger's "… is ready. Tap to run.": the same run as [runRoutineNow]. If Nova is
+     * busy with something else for longer than a moment, the routine doesn't queue behind it (it
+     * would start at a surprising time); [onBusy] posts the notification again instead.
+     */
+    fun runRoutineFromTrigger(id: String, onBusy: () -> Unit) {
         scope.launch {
-            runExclusive(locked = false) {
-                val channel = InputChannel.CHAT
-                val typed = "Run my routine \"$name\""
-                _state.value = PipelineState.ACTING
-                conversation.add(ChatMessage(ChatRole.USER, typed, channel))
-                val session = agent.session
-                session.beginTurn()
-                session.addUserWords(listOf(typed))
-                val outcome = executor.run("run_routine", mapOf("name" to name), Host(channel, SpeakerTrust(SpeakerCheck.owner("typed"))), session)
-                // An answer (no match, "not sure which") comes back NOT_RUN with no summary: say so, never "Done.".
-                deliver(outcome.userSummary ?: if (outcome.status == OutcomeStatus.DONE && !outcome.isError) "Done." else "That routine didn't run.", channel)
+            val routine = routines.routines().firstOrNull { it.id == id }
+            if (routine == null) {
+                conversation.add(ChatMessage(ChatRole.NOVA, RunRoutineTool.GONE, InputChannel.CHAT))
+                return@launch
             }
+            if (_state.value == PipelineState.ENROLLING || !lockWithin(LOCK_WAIT_MS)) {
+                log.info("TRIGGER tap: Nova is busy, posted again")
+                onBusy()
+                return@launch
+            }
+            // The tap also opens Chat; wait for it to be on screen, or a step that opens an app
+            // would count as a background start and turn into a "tap to open" notification.
+            withTimeoutOrNull(VISIBLE_WAIT_MS) {
+                while (!com.nova.agent.ui.MainActivity.isResumed) delay(50)
+            }
+            runExclusive(locked = true, keepMic = false, heldForWake = false) { routineRun(routine.id, routine.name) }
         }
+    }
+
+    private suspend fun routineRun(id: String, name: String) {
+        val channel = InputChannel.CHAT
+        val typed = "Run my routine \"$name\""
+        _state.value = PipelineState.ACTING
+        conversation.add(ChatMessage(ChatRole.USER, typed, channel))
+        val session = agent.session
+        session.beginTurn()
+        session.addUserWords(listOf(typed))
+        val outcome = executor.run("run_routine", mapOf("id" to id), Host(channel, SpeakerTrust(SpeakerCheck.owner("typed"))), session)
+        // An answer (deleted, "not sure which") comes back NOT_RUN: say so, never "Done.".
+        deliver(outcome.userSummary ?: if (outcome.status == OutcomeStatus.DONE && !outcome.isError) "Done." else "That routine didn't run.", channel)
+    }
+
+    /**
+     * A trigger's simple steps, run on the trigger alone (the per-routine opt-in). Only when Nova is
+     * idle right now: never queued, never in the middle of the user's own request. Returns null when
+     * busy (the caller posts "… is ready" instead). Nothing is spoken.
+     */
+    suspend fun <T> runUnattended(block: suspend () -> T): T? {
+        if (_state.value.isBusy || !interaction.tryLock()) return null
+        var result: T? = null
+        runExclusive(locked = true, keepMic = false, heldForWake = false) {
+            _state.value = PipelineState.ACTING
+            result = block()
+        }
+        return result
+    }
+
+    private suspend fun lockWithin(ms: Long): Boolean {
+        // A flag, not the timeout's return value: lock() can succeed just as the timeout fires.
+        var locked = false
+        withTimeoutOrNull(ms) { interaction.lock(); locked = true }
+        return locked
     }
 
     /**
@@ -454,13 +504,14 @@ class NovaPipeline(
     }
 
     /** [keepMic]: the next listen records first, so the wake word's capture stays open for it. */
-    private suspend fun runExclusive(locked: Boolean, keepMic: Boolean = false, block: suspend () -> Unit) {
+    /** [heldForWake]: the caller took the lock for a wake word (its capture may stay open). */
+    private suspend fun runExclusive(locked: Boolean, keepMic: Boolean = false, heldForWake: Boolean = locked, block: suspend () -> Unit) {
         if (!locked) interaction.lock()
         conversationWhispered = false
         try {
             // SHARED recognizer audio or record-first after a wake word: keep the mic open so the
             // first word isn't lost to a mic restart. Everything else releases the mic now.
-            val keepMicOpen = locked && capture.isRunning && (keepMic || settings.current.recognizerAudio == RecognizerAudio.SHARED)
+            val keepMicOpen = heldForWake && capture.isRunning && (keepMic || settings.current.recognizerAudio == RecognizerAudio.SHARED)
             if (keepMicOpen) frameSink = FrameSink.NONE else stopCapture()
             coroutineScope {
                 val job = launch { block() }
@@ -737,6 +788,7 @@ class NovaPipeline(
         // So the first request after start sees memory and routines, and its tools do too.
         memory.awaitLoaded()
         routines.awaitLoaded()
+        corrections.awaitLoaded()
         val ctx = TurnContext(
             channel = channel,
             audioMode = mode,
@@ -783,7 +835,7 @@ class NovaPipeline(
     }
 
     /** The user's remembered quiet hours (M6) cover the current local time. */
-    private fun quietHoursNow(): Boolean {
+    fun quietHoursNow(): Boolean {
         val q = memory.preference(Preference.QUIET_HOURS)?.let(QuietHours::parse) ?: return false
         val now = java.time.LocalTime.now()
         return q.isQuiet(now.hour * 60 + now.minute)
@@ -830,6 +882,7 @@ class NovaPipeline(
             speakerConfidence = trust.current.confidence,
             whisper = channel.isVoice && whispered(trust),
             commandUnverified = channel.isVoice && (!verifier.isActive || !trust.commandChecked),
+            quietHours = quietHoursNow(),
         )
 
         override suspend fun askUser(question: String): String? {
@@ -928,6 +981,7 @@ class NovaPipeline(
         private const val CONTACTS_IN_CONTEXT = 200
         private val LOCAL_TIME = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm", Locale.ENGLISH)
         private const val LOCK_WAIT_MS = 1_500L
+        private const val VISIBLE_WAIT_MS = 3_000L
         /** 20 s at 16 kHz: longer than the recognizer's max utterance. */
         private const val MAX_UTTERANCE_SAMPLES = 16_000 * 20
         /** 2 s of pre-roll: the wake phrase plus a little background before it. */

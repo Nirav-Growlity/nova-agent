@@ -76,7 +76,7 @@ class StartNavigationTool(
         }
     }
 
-    private fun savedPlace(destination: String) =
+    private suspend fun savedPlace(destination: String) =
         (NameMatcher.match(destination, places.places(), { it.name }, corrections.aliases(CorrectionKind.PLACE))
             as? NameMatch.Unique)?.match?.item
 

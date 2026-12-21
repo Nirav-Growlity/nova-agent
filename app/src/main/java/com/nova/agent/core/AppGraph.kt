@@ -14,6 +14,7 @@ import com.nova.agent.context.NotificationsSource
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.exec.ActionExecutor
 import com.nova.agent.exec.ActivityLauncher
+import com.nova.agent.exec.LaunchAcks
 import com.nova.agent.exec.Telephony
 import com.nova.agent.pipeline.NovaPipeline
 import com.nova.agent.policy.ActionPolicy
@@ -27,6 +28,22 @@ import com.nova.agent.tools.CallContactTool
 import com.nova.agent.tools.ContactResolver
 import com.nova.agent.tools.ForgetTool
 import com.nova.agent.tools.NextAlarmTool
+import com.nova.agent.policy.PolicyContext
+import com.nova.agent.routines.Routine
+import com.nova.agent.routines.CreateRoutineTool
+import com.nova.agent.routines.RoutineChecker
+import com.nova.agent.routines.triggers.AndroidAlarm
+import com.nova.agent.routines.triggers.AndroidFences
+import com.nova.agent.routines.triggers.FencePrefs
+import com.nova.agent.routines.triggers.FenceScheduler
+import com.nova.agent.routines.triggers.Locator
+import com.nova.agent.routines.triggers.PlacePinStore
+import com.nova.agent.routines.triggers.PlacePins
+import com.nova.agent.routines.triggers.ReadyTokens
+import com.nova.agent.routines.triggers.TriggerFire
+import com.nova.agent.routines.triggers.TriggerPrefs
+import com.nova.agent.routines.triggers.TriggerScheduler
+import com.nova.agent.routines.triggers.UnattendedRun
 import com.nova.agent.routines.RoutineRunner
 import com.nova.agent.routines.RoutineStore
 import com.nova.agent.routines.RunRoutineTool
@@ -57,12 +74,16 @@ import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
  * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
- * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6).
+ * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6),
+ * routine triggers (M7).
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
@@ -82,14 +103,15 @@ class AppGraph(context: Context) {
 
     val installedApps = InstalledApps(app)
     val contacts = ContactsSource(app)
-    val corrections = CorrectionStore(app, scope, log)
+    val corrections = CorrectionStore(app.filesDir, scope, log)
     val memory = MemoryStore(app.filesDir, scope, log)
     val routines = RoutineStore(app.filesDir, scope, log)
     val places = PlacesSource(settings, memory)
     val phoneNotifications = NotificationsSource(app, installedApps)
 
     val policy = ActionPolicy()
-    val launcher = ActivityLauncher(app, lockState, notifications, log)
+    val launchAcks = LaunchAcks()
+    val launcher = ActivityLauncher(app, lockState, notifications, log, launchAcks)
     private val telephony = Telephony(app, log)
     private val contactResolver = ContactResolver(contacts, corrections, memory)
     val claude = ClaudeClients(secrets)
@@ -108,7 +130,7 @@ class AppGraph(context: Context) {
     )
 
     /** Fixed order: the tools block is part of the cached prompt prefix. */
-    val tools = ToolRegistry(
+    val tools: ToolRegistry = ToolRegistry(
         listOf(
             StartNavigationTool(app, launcher, places, corrections),
             openApp,
@@ -128,7 +150,19 @@ class AppGraph(context: Context) {
             RecallTool(memory),
             NextAlarmTool(app),
             RunRoutineTool(routines::routines, RoutineRunner(log)),
+            // Appended (the tools block is a cached prefix). Lazy: the checker plans steps with these tools.
+            CreateRoutineTool(
+                check = { r -> routineChecker.check(r, routineChecker.env()) },
+                save = { r -> routineChecker.save(r) },
+            ),
         )
+    )
+    val pins = PlacePinStore(app.filesDir, scope, log)
+    val locator = Locator(app)
+    val routineChecker: RoutineChecker = RoutineChecker(
+        routines, installedApps, contacts, { tools },
+        places = { memory.awaitLoaded(); memory.places().map { it.name } },
+        pinned = { pins.awaitLoaded(); PlacePins.prune(pins.pins(), memory.places()).map { it.placeKey }.toSet() },
     )
     val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
     val agent = ClaudeAgent(claude, tools, executor, log)
@@ -165,6 +199,101 @@ class AppGraph(context: Context) {
         log = log,
     )
 
+    // ------------------------------------------------------------ triggers (M7)
+
+    private val triggerPrefs = TriggerPrefs(app)
+    val readyTokens = ReadyTokens(triggerPrefs)
+    val triggerAlarm = AndroidAlarm(app, log)
+    val triggers = TriggerScheduler(
+        routines = { routines.awaitLoaded(); routines.routines() },
+        alarm = triggerAlarm,
+        state = triggerPrefs,
+        fire = ::onTriggerFired,
+        clock = System::currentTimeMillis,
+        zone = ZoneId::systemDefault,
+        log = log,
+    )
+    /** Arrival and leaving triggers: framework proximity alerts at pinned places. */
+    val fences = FenceScheduler(
+        routines = { routines.awaitLoaded(); routines.routines() },
+        places = { memory.awaitLoaded(); memory.places() },
+        pins = { pins.awaitLoaded(); pins.pins() },
+        placesKnown = { memory.isReadable },
+        port = AndroidFences(app, locator, log),
+        state = FencePrefs(app),
+        allowed = { locator.hasFine && locator.hasBackground },
+        insideNow = locator::insideNow,
+        fire = ::onTriggerFired,
+        clock = System::currentTimeMillis,
+        log = log,
+    )
+
+    /** Re-arms place triggers; [force] after a reboot or an app update, which clear them. */
+    fun rearmPlaces(reason: String, force: Boolean = false) {
+        scope.launch { rearmPlacesNow(reason, force) }
+    }
+
+    /** Re-arms place triggers and returns when done (a receiver waits for this before finishing). */
+    suspend fun rearmPlacesNow(reason: String, force: Boolean = false) {
+        try {
+            fences.rearm(reason, force)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log.error("TRIGGER place re-arm failed (${e.javaClass.simpleName})")
+        }
+    }
+
+    private val unattended = UnattendedRun(executor, RoutineRunner(log)) {
+        PolicyContext(
+            channel = InputChannel.CHAT,
+            audioMode = audioModes.mode,
+            deviceLocked = lockState.isDeviceLocked || lockState.isKeyguardShowing,
+            speakerConfidence = 0f,
+            quietHours = pipeline.quietHoursNow(),
+        )
+    }
+
+    /**
+     * A trigger came up. A trigger is not the user: normally this only posts "… is ready. Tap to
+     * run.". Only a routine opted in and made of simple steps runs on its own, and only when the
+     * phone is unlocked, on, idle and outside quiet hours (TriggerFire.decide); its steps then go
+     * through the executor with an unattended context.
+     */
+    private suspend fun onTriggerFired(routine: Routine) {
+        memory.awaitLoaded() // quiet hours live in memory; a boot or alarm can start a cold process
+        val quiet = pipeline.quietHoursNow()
+        val phone = TriggerFire.Phone(
+            locked = lockState.isDeviceLocked || lockState.isKeyguardShowing,
+            screenOn = lockState.isScreenOn,
+            quietHours = quiet,
+            idle = !pipeline.state.value.isBusy,
+        )
+        when (val action = TriggerFire.decide(routine, phone)) {
+            is TriggerFire.Action.Notify -> postRoutineReady(routine, action.silent)
+            TriggerFire.Action.RunSimpleSteps -> {
+                val result = pipeline.runUnattended { unattended.run(routine) }
+                when {
+                    result == null -> postRoutineReady(routine, quiet)
+                    result.allDone -> notifications.postRoutineRan(routine.id, routine.name, result.summary, silent = quiet)
+                    // Some steps ran: say what happened rather than offer the whole routine again.
+                    else -> {
+                        log.info("TRIGGER \"${routine.name}\": a step needs you")
+                        notifications.postRoutineRan(routine.id, routine.name, result.summary, silent = quiet)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun postRoutineReady(routine: Routine, silent: Boolean) =
+        notifications.postRoutineReady(routine.id, routine.name, readyTokens.issue(routine.id), silent)
+
+    /** Posts "… is ready" again (the tap found Nova busy). */
+    fun postRoutineReady(routineId: String) {
+        val routine = routines.routines().firstOrNull { it.id == routineId } ?: return
+        postRoutineReady(routine, pipeline.quietHoursNow())
+    }
+
     private val voiceMic = VoiceMic(app, micRouter, audioModes, log)
     val voiceCheck = VoiceCheck(
         store = voiceprints,
@@ -175,4 +304,33 @@ class AppGraph(context: Context) {
         audioModes = audioModes,
         focus = audioFocus,
     )
+
+    init {
+        // App start, then every routine change (save, edit, delete): re-arm. The first value is the
+        // loaded list, which also re-arms after a force-stop cleared the alarm.
+        scope.launch {
+            routines.awaitLoaded()
+            var reason = "app start"
+            routines.all.collect {
+                try {
+                    triggers.rearm(reason)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
+                }
+                reason = "routine change"
+            }
+        }
+        // Place triggers follow routines, memory (a place forgotten or moved) and pins.
+        scope.launch {
+            routines.awaitLoaded(); memory.awaitLoaded(); pins.awaitLoaded()
+            var reason = "app start"
+            combine(routines.all, memory.all, pins.all) { _, _, _ -> }.collect {
+                // Unreadable memory looks empty: pruning then would throw away every pin.
+                if (memory.isReadable) runCatching { pins.prune(memory.places()) }
+                rearmPlaces(reason)
+                reason = "change"
+            }
+        }
+    }
 }

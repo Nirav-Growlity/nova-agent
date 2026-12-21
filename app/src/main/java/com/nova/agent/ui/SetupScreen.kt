@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.nova.agent.assistant.AssistantRole
 import com.nova.agent.core.AppGraph
 import com.nova.agent.service.NovaAccessibilityService
+import com.nova.agent.service.NovaNotifications
 import com.nova.agent.service.VoiceService
 
 /** Runtime permissions, special access, and the OnePlus / OxygenOS battery steps. */
@@ -67,6 +68,14 @@ fun SetupScreen(graph: AppGraph) {
     val assistantAvailable = remember(refresh) { AssistantRole.isAvailable(context) }
     val isAssistant = remember(refresh) { AssistantRole.isHeld(context) }
     val permOk = permissions.map { granted(context, it) }
+    val exactAlarms = remember(refresh) { graph.triggerAlarm.canExact }
+    val routineChannel = remember(refresh) {
+        nm.areNotificationsEnabled() &&
+            nm.getNotificationChannel(NovaNotifications.CHANNEL_ROUTINES)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+    val fineLocation = remember(refresh) { graph.locator.hasFine }
+    val backgroundLocation = remember(refresh) { graph.locator.hasBackground }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
     val checks = permOk + listOf(
         nm.canUseFullScreenIntent(),
         Settings.canDrawOverlays(context),
@@ -213,6 +222,47 @@ fun SetupScreen(graph: AppGraph) {
             Hint(
                 "Pick Nova in the list (on some phones, open Digital assistant app first). Leave \"Use screen and app data\" " +
                     "off; Nova doesn't use it. To undo, pick your old assistant there.",
+            )
+        }
+
+        // Optional: only routines that start by themselves need these (M7).
+        Step(if (assistantAvailable) 10 else 9, "Routines that start by themselves (optional)", NovaIcons.Bell, null) {
+            Hint(
+                "A routine can come up at a time or when you arrive at or leave a remembered place. Nova then shows " +
+                    "\"… is ready. Tap to run.\" and nothing runs until you tap it.",
+            )
+            CheckRow("Routine notifications", routineChannel, "How a routine tells you it's ready")
+            if (!routineChannel) NovaButton("Turn on routine notifications", {
+                open(
+                    context,
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, NovaNotifications.CHANNEL_ROUTINES),
+                )
+            }, tone = Tone.Tonal)
+            CheckRow("Alarms & reminders", exactAlarms, if (exactAlarms) "Routines come up on time" else "Without it Android may be up to an hour late")
+            if (!exactAlarms) NovaButton("Allow alarms & reminders", {
+                open(context, Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+            }, tone = Tone.Tonal)
+            CheckRow("Location, all the time", fineLocation && backgroundLocation, "Only for arrive and leave routines")
+            Hint(
+                "Nova reads where you are when you tap Use where I am now at a place, and when it sets up a place trigger (also after a restart or update), " +
+                    "to know if you're already there. Android tells Nova when you cross that place's edge. The location stays on this phone, encrypted. It is never sent to Claude or written to " +
+                    "Nova's logs. On phones with Google Play services, Android's location itself comes from Google's location service.",
+            )
+            if (!fineLocation) {
+                NovaButton("Allow location", {
+                    askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }, tone = Tone.Tonal)
+            } else if (!backgroundLocation) {
+                Hint("Then choose Allow all the time in Nova's location permission.")
+                NovaButton("Open location permission", {
+                    open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                }, tone = Tone.Tonal)
+            }
+            Hint(
+                "On OxygenOS, Auto launch (step 3) lets routines come back after a restart. If you force-stop Nova, its routines " +
+                    "stay quiet until you open Nova again.",
             )
         }
     }

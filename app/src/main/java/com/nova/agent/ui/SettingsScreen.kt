@@ -41,7 +41,7 @@ fun SettingsScreen(graph: AppGraph, openChat: () -> Unit) {
         SettingsPage.MEMORY -> MemoryScreen(graph, onBack = { page = SettingsPage.MAIN })
         SettingsPage.ROUTINES -> RoutinesScreen(graph, onBack = { page = SettingsPage.MAIN }, onRun = { r ->
             // Runs on the chat channel, so its confirmations appear in the chat.
-            graph.pipeline.runRoutineNow(r.name)
+            graph.pipeline.runRoutineNow(r.id, r.name)
             page = SettingsPage.MAIN
             openChat()
         })
@@ -117,8 +117,10 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
 
         Panel(Modifier.enter(6)) {
             val learned by graph.corrections.all.collectAsState()
+            var learnedError by remember { mutableStateOf<String?>(null) }
             PanelTitle("Learned names", NovaIcons.Brain)
             Hint("Names Nova got wrong and you corrected (\"no, I said Shruti\"). Stored encrypted on this phone only.")
+            learnedError?.let { Hint(it, Nova.danger) }
             if (learned.isEmpty()) Text("None yet. Correct Nova out loud and it remembers.", style = MaterialTheme.typography.bodyMedium, color = Nova.textFaint)
             learned.asReversed().forEach { c ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,7 +128,11 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
                         Text("\"${c.heard}\"  →  ${c.meant}", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
                         Text(c.kind.name.lowercase(), style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
                     }
-                    NovaButton("Forget", { scope.launch { graph.corrections.remove(c) } }, tone = Tone.Ghost)
+                    NovaButton("Forget", {
+                        scope.launch {
+                            learnedError = runCatching { graph.corrections.remove(c) }.exceptionOrNull()?.let { it.message ?: "Couldn't forget that name." }
+                        }
+                    }, tone = Tone.Ghost)
                 }
             }
         }

@@ -75,6 +75,7 @@ class ActivityLauncher(
     private val lockState: LockState,
     private val notifications: NovaNotifications,
     private val log: EventLog,
+    private val acks: LaunchAcks,
 ) {
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
 
@@ -102,10 +103,12 @@ class ActivityLauncher(
             visible = hasVisibleActivity, locked = locked, screenOff = screenOff, accessibility = a11y != null,
             assistant = assistant, fullScreenIntent = canUseFullScreenIntent, overlay = canDrawOverlays,
         )
-        // ACCESSIBILITY can refuse (the service is shutting down); then the next path is tried. ASSISTANT
-        // can't tell: Android blocks a background start silently, so a start it throws on is the only
-        // fall-through. The last path always gives a result.
+        // ACCESSIBILITY can refuse (the service is shutting down); then the next path is tried.
+        // ASSISTANT and OVERLAY start Nova's trampoline, which acks once it is on screen: Android
+        // blocks a refused background start silently, so no ack in time means "blocked, try the next
+        // path" (M7). The last path always gives a result.
         var result: LaunchResult? = null
+        val blocked = mutableListOf<LaunchPath>()
         for (path in LaunchPlanner.candidates(state)) {
             result = when (path) {
                 LaunchPath.DIRECT -> {
@@ -117,17 +120,16 @@ class ActivityLauncher(
                         LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
                     } else null
                 LaunchPath.ASSISTANT ->
-                    if (assistant && runCatching { context.startActivity(target) }.isSuccess) {
+                    if (assistant && startConfirmed(target) { context.startActivity(it) }) {
                         LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
-                    } else null
+                    } else { if (assistant) blocked += path; null }
                 LaunchPath.FULL_SCREEN_INTENT -> {
                     notifications.postLaunch(label, target, fullScreen = true)
                     LaunchResult(path, started = true, needsUserTap = false, behindLock = lockState.isDeviceLocked)
                 }
-                LaunchPath.OVERLAY -> {
-                    launchWithOverlay(target)
-                    LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
-                }
+                LaunchPath.OVERLAY ->
+                    if (launchWithOverlay(target)) LaunchResult(path, started = true, needsUserTap = false, behindLock = false)
+                    else { blocked += path; null }
                 LaunchPath.TAP_NOTIFICATION -> {
                     val lockedOrOff = screenOff || locked
                     notifications.postLaunch(label, target, fullScreen = !lockedOrOff && canUseFullScreenIntent)
@@ -139,7 +141,7 @@ class ActivityLauncher(
         val done = checkNotNull(result) { "LaunchPlanner always ends with a path that can't refuse" }
         log.add(
             NovaEvent.Launch(
-                label, done.path.name,
+                label, done.path.name + blocked.joinToString("") { " ($it: no ack)" },
                 "screenOn=${!screenOff} keyguard=$locked visible=$hasVisibleActivity a11y=${a11y != null} " +
                     "assistant=$assistant fsi=$canUseFullScreenIntent overlay=$canDrawOverlays"
             )
@@ -155,7 +157,25 @@ class ActivityLauncher(
     private fun assistantCanStart(): Boolean =
         Build.VERSION.SDK_INT >= ASSISTANT_PATH_MIN_SDK && NovaInteractionService.active && AssistantRole.isHeld(context)
 
-    private suspend fun launchWithOverlay(target: Intent) {
+    /**
+     * Starts [target] through the trampoline with a one-time ack id and waits for the trampoline to
+     * say it is on screen. False if Android blocked the start (no ack) or threw.
+     */
+    private suspend fun startConfirmed(target: Intent, start: (Intent) -> Unit): Boolean {
+        val id = acks.issue()
+        val trampoline = Intent(context, LaunchTrampolineActivity::class.java)
+            .putExtra(LaunchTrampolineActivity.EXTRA_TARGET, target)
+            .putExtra(LaunchTrampolineActivity.EXTRA_ACK, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
+        if (runCatching { start(trampoline) }.isFailure) {
+            acks.await(id, 0) // expire it
+            return false
+        }
+        return acks.await(id, LaunchAcks.TIMEOUT_MS)
+    }
+
+    /** True once the trampoline confirmed it started while the overlay made Nova visible. */
+    private suspend fun launchWithOverlay(target: Intent): Boolean {
         val wm = context.getSystemService(WindowManager::class.java)
         val view = View(context)
         val params = WindowManager.LayoutParams(
@@ -167,8 +187,7 @@ class ActivityLauncher(
         val added = runCatching { wm.addView(view, params) }.isSuccess
         try {
             delay(OVERLAY_SETTLE_MS) // let the window actually become visible before the BAL check
-            context.startActivity(target)
-            delay(OVERLAY_HOLD_MS)
+            return startConfirmed(target) { context.startActivity(it) }
         } finally {
             if (added) quietly { wm.removeView(view) }
         }
@@ -176,7 +195,6 @@ class ActivityLauncher(
 
     private companion object {
         const val OVERLAY_SETTLE_MS = 120L
-        const val OVERLAY_HOLD_MS = 1_000L
         const val ASSISTANT_PATH_MIN_SDK = 37
     }
 }

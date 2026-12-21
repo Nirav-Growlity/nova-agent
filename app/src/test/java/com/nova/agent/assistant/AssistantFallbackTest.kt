@@ -11,8 +11,14 @@ import org.junit.Test
 /** Nova as the default assistant is optional: without it, everything must behave exactly as in v0.5.0. */
 class AssistantFallbackTest {
 
-    /** ActivityLauncher's v0.5.0 decision, copied: the first path it tries, then where a refused accessibility start falls to. */
-    private fun v050(s: LaunchState): List<LaunchPath> {
+    /**
+     * ActivityLauncher's v0.5.0 decision, copied: the first path it tries, then where a refused
+     * accessibility start falls to. Since M7 an overlay start that the trampoline never confirms
+     * falls to the tap notification too (OxygenOS can block it silently).
+     */
+    private fun v050(s: LaunchState): List<LaunchPath> = v050Only(s).let { if (it.last() == LaunchPath.OVERLAY) it + LaunchPath.TAP_NOTIFICATION else it }
+
+    private fun v050Only(s: LaunchState): List<LaunchPath> {
         val after = when {
             s.screenOff || s.locked -> if (s.fullScreenIntent) LaunchPath.FULL_SCREEN_INTENT else LaunchPath.TAP_NOTIFICATION
             s.overlay -> LaunchPath.OVERLAY
@@ -37,9 +43,16 @@ class AssistantFallbackTest {
 
     @Test fun `as the assistant, Nova tries its session after accessibility and before the old fallbacks`() {
         val unlockedBackground = LaunchState(visible = false, locked = false, screenOff = false, accessibility = false, assistant = true, fullScreenIntent = true, overlay = true)
-        assertEquals(listOf(LaunchPath.ASSISTANT, LaunchPath.OVERLAY), LaunchPlanner.candidates(unlockedBackground))
+        assertEquals(listOf(LaunchPath.ASSISTANT, LaunchPath.OVERLAY, LaunchPath.TAP_NOTIFICATION), LaunchPlanner.candidates(unlockedBackground))
         val withA11y = unlockedBackground.copy(accessibility = true)
-        assertEquals(listOf(LaunchPath.ACCESSIBILITY, LaunchPath.ASSISTANT, LaunchPath.OVERLAY), LaunchPlanner.candidates(withA11y))
+        assertEquals(listOf(LaunchPath.ACCESSIBILITY, LaunchPath.ASSISTANT, LaunchPath.OVERLAY, LaunchPath.TAP_NOTIFICATION), LaunchPlanner.candidates(withA11y))
+    }
+
+    @Test fun `an unconfirmed overlay start always has the tap notification after it`() {
+        for (s in allStates(assistant = true) + allStates(assistant = false)) {
+            val plan = LaunchPlanner.candidates(s)
+            if (LaunchPath.OVERLAY in plan) assertEquals(s.toString(), LaunchPath.TAP_NOTIFICATION, plan.last())
+        }
     }
 
     @Test fun `the assistant path is never used locked or with the screen off, or when a Nova window is up`() {

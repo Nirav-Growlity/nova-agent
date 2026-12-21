@@ -26,7 +26,10 @@ class RoutineRunner(
     private val log: EventLog,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun run(routine: Routine, scope: ActionScope): ToolOutcome {
+    suspend fun run(routine: Routine, scope: ActionScope): ToolOutcome = runDetailed(routine, scope).first
+
+    /** The outcome, and whether every step ran (DONE). A trigger's unattended run needs the second. */
+    suspend fun runDetailed(routine: Routine, scope: ActionScope): Pair<ToolOutcome, Boolean> {
         val budget = TaskBudget(MAX_STEPS, MAX_MILLIS, clock)
         val startedAt = clock()
         val total = routine.steps.size
@@ -35,6 +38,7 @@ class RoutineRunner(
         var untrusted = false
         var stop: String? = null
         var done = 0
+        var allDone = true
         log.info("ROUTINE \"${routine.name}\": $total steps")
 
         for ((i, step) in routine.steps.withIndex()) {
@@ -56,6 +60,7 @@ class RoutineRunner(
             val host = StepHost(scope.host, budget, "Step ${i + 1} of $total: ")
             val outcome = scope.runTool(step.tool, step.args, host)
             done++
+            if (outcome.status != OutcomeStatus.DONE) allDone = false
             untrusted = untrusted || outcome.untrusted
             lines += "${i + 1}. ${step.tool}: ${describe(outcome)}"
             said += spoken(step, outcome)
@@ -81,13 +86,14 @@ class RoutineRunner(
             append(lines.joinToString("\n"))
         }.take(MAX_RESULT_CHARS)
         log.info("ROUTINE \"${routine.name}\": ${stop ?: "done"}")
+        if (stop != null || done < total) allDone = false
         return ToolOutcome(
             text = result,
             isError = stop != null,
             untrusted = untrusted,
             // What "Run now" shows without asking Claude: each step's own plain-language result.
             userSummary = stop ?: (listOf("\"${routine.name}\" is done.") + said).joinToString(" ").take(MAX_SUMMARY_CHARS),
-        )
+        ) to allDone
     }
 
     private fun spoken(step: RoutineStep, o: ToolOutcome): String {

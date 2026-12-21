@@ -32,6 +32,13 @@ class RunRoutineTool(
     )
 
     override suspend fun plan(input: ToolInput): ToolPlan {
+        // Run now and a trigger's "tap to run" name the routine by id (never in the schema, so Claude
+        // can't send it): exactly that routine, or nothing if it was deleted.
+        input.string("id")?.let { id ->
+            val routine = routines().firstOrNull { it.id == id }
+                ?: return ToolPlan.Answer(ToolOutcome("That routine no longer exists.", isError = true, userSummary = GONE))
+            return action(routine)
+        }
         val asked = input.string("name") ?: return answer("name is empty; ask the user which routine", error = true)
         val all = routines()
         if (all.isEmpty()) return answer("The user has no routines. Tell them they can create one in Nova's Settings, Routines.", error = true)
@@ -48,6 +55,10 @@ class RunRoutineTool(
                 error = true,
             )
         }
+        return action(routine)
+    }
+
+    private fun action(routine: Routine): ToolPlan {
         val request = ActionRequest(
             toolName = name,
             declaredTier = tier,
@@ -60,4 +71,8 @@ class RunRoutineTool(
     }
 
     private fun answer(text: String, error: Boolean) = ToolPlan.Answer(ToolOutcome(text, isError = error))
+
+    companion object {
+        const val GONE = "That routine no longer exists."
+    }
 }

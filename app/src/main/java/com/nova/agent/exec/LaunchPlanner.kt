@@ -17,8 +17,9 @@ data class LaunchState(
 
 /**
  * The order of launch paths to try; ActivityLauncher tries them until one starts. Pure, so it is
- * unit-tested that without the assistant role the plan is exactly the v0.5.0 one, and that the
- * ASSISTANT path only slots in for an unlocked phone with the screen on and no Nova window.
+ * unit-tested that without the assistant role the plan is the v0.5.0 one (plus the tap notification
+ * after an unconfirmed overlay start), and that the ASSISTANT path only slots in for an unlocked
+ * phone with the screen on and no Nova window.
  */
 object LaunchPlanner {
     fun candidates(s: LaunchState): List<LaunchPath> {
@@ -33,6 +34,8 @@ object LaunchPlanner {
             if (unlockedOn && s.accessibility) add(LaunchPath.ACCESSIBILITY)
             if (unlockedOn && s.assistant) add(LaunchPath.ASSISTANT)
             add(fallback)
+            // An overlay start the trampoline never confirms (blocked silently) falls to the tap notification (M7).
+            if (fallback == LaunchPath.OVERLAY) add(LaunchPath.TAP_NOTIFICATION)
         }
     }
 }
