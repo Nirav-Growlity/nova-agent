@@ -1,6 +1,5 @@
 package com.nova.agent.ui
 
-import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nova.agent.pipeline.PipelineState
@@ -38,11 +36,10 @@ import kotlin.math.sin
  */
 @Composable
 fun rememberClock(): State<Float> {
-    val context = LocalContext.current
+    val reduced = LocalReducedMotion.current
     val t = remember { mutableFloatStateOf(0f) }
-    val scale = remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }
-    LaunchedEffect(scale) {
-        if (scale == 0f) return@LaunchedEffect
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
         val start = androidx.compose.runtime.withFrameNanos { it }
         while (true) {
             androidx.compose.runtime.withFrameNanos { now -> t.floatValue = (now - start) / 1_000_000_000f }
@@ -58,10 +55,11 @@ fun rememberClock(): State<Float> {
  */
 @Composable
 fun AmbientBackground(state: PipelineState, modifier: Modifier = Modifier) {
-    val accent by animateColorAsState(state.accent(), tween(600, easing = NovaEase), label = "bgAccent")
+    val accent by animateColorAsState(state.accent(), tween(Motion.AMBIENT, easing = Motion.EaseInOut), label = "bgAccent")
+    // The wash rises quickly when Nova wakes and settles more slowly when it's done.
     val active by animateFloatAsState(
         if (state.isActive) 1f else 0f,
-        tween(if (state.isActive) 500 else 900, easing = NovaEase),
+        tween(if (state.isActive) Motion.ENTER else Motion.AMBIENT, easing = Motion.EaseOut),
         label = "bgActive",
     )
 
@@ -71,13 +69,7 @@ fun AmbientBackground(state: PipelineState, modifier: Modifier = Modifier) {
             val center = Offset(size.width * 0.5f, size.height * 0.3f)
             val r = size.maxDimension * 0.6f
             drawCircle(
-                Brush.radialGradient(
-                    0f to accent.copy(alpha = 0.10f * active),
-                    0.5f to accent.copy(alpha = 0.035f * active),
-                    1f to Color.Transparent,
-                    center = center,
-                    radius = r,
-                ),
+                Brush.radialGradient(*easedStops(accent.copy(alpha = 0.10f * active)), center = center, radius = r),
                 radius = r,
                 center = center,
             )
@@ -95,12 +87,14 @@ private val PipelineState.isActive get() = this != PipelineState.STOPPED && this
  */
 @Composable
 fun VoiceOrb(state: PipelineState, size: Dp, modifier: Modifier = Modifier) {
-    val accent by animateColorAsState(state.accent(), tween(700), label = "orbAccent")
-    val energy by animateFloatAsState(state.energy(), tween(900), label = "orbEnergy")
-    val hearing by animateFloatAsState(if (state in HEARING) 1f else 0f, tween(600), label = "hearing")
-    val working by animateFloatAsState(if (state == PipelineState.THINKING || state == PipelineState.ACTING) 1f else 0f, tween(600), label = "working")
-    val speaking by animateFloatAsState(if (state == PipelineState.SPEAKING) 1f else 0f, tween(500), label = "speaking")
-    val awake by animateFloatAsState(if (state == PipelineState.STOPPED) 0f else 1f, tween(700, easing = NovaEase), label = "awake")
+    // State changes morph the orb in place: movement, so ease-in-out at the ambient pace.
+    val morph = tween<Float>(Motion.AMBIENT, easing = Motion.EaseInOut)
+    val accent by animateColorAsState(state.accent(), tween(Motion.AMBIENT, easing = Motion.EaseInOut), label = "orbAccent")
+    val energy by animateFloatAsState(state.energy(), morph, label = "orbEnergy")
+    val hearing by animateFloatAsState(if (state in HEARING) 1f else 0f, morph, label = "hearing")
+    val working by animateFloatAsState(if (state == PipelineState.THINKING || state == PipelineState.ACTING) 1f else 0f, morph, label = "working")
+    val speaking by animateFloatAsState(if (state == PipelineState.SPEAKING) 1f else 0f, morph, label = "speaking")
+    val awake by animateFloatAsState(if (state == PipelineState.STOPPED) 0f else 1f, morph, label = "awake")
     val clock = rememberClock()
 
     Box(modifier.size(size)) {
@@ -111,11 +105,7 @@ fun VoiceOrb(state: PipelineState, size: Dp, modifier: Modifier = Modifier) {
 
             // A faint halo only while Nova is awake; asleep, the orb is just an object.
             drawCircle(
-                Brush.radialGradient(
-                    0f to accent.copy(alpha = 0.16f * awake),
-                    1f to Color.Transparent,
-                    center = c, radius = this.size.minDimension / 2f,
-                ),
+                Brush.radialGradient(*easedStops(accent.copy(alpha = 0.16f * awake)), center = c, radius = this.size.minDimension / 2f),
                 radius = this.size.minDimension / 2f, center = c,
             )
 
@@ -134,7 +124,7 @@ fun VoiceOrb(state: PipelineState, size: Dp, modifier: Modifier = Modifier) {
                 repeat(2) { i ->
                     rotate(t * (110f + i * 70f) * (if (i == 0) 1f else -1f), c) {
                         drawArc(
-                            Brush.sweepGradient(listOf(Color.Transparent, accent.copy(alpha = working * 0.9f)), c),
+                            Brush.sweepGradient(*easedStops(accent.copy(alpha = working * 0.9f), from = 0f, to = 1f), center = c),
                             startAngle = 0f, sweepAngle = 110f - i * 30f, useCenter = false,
                             topLeft = Offset(c.x - arcR - i * 7.dp.toPx(), c.y - arcR - i * 7.dp.toPx()),
                             size = Size((arcR + i * 7.dp.toPx()) * 2, (arcR + i * 7.dp.toPx()) * 2),
@@ -188,7 +178,7 @@ private fun blob(c: Offset, r: Float, wobble: Float, phase: Float): Path {
 @Composable
 fun LiveBars(color: Color, active: Boolean, modifier: Modifier = Modifier, bars: Int = 5) {
     val clock = rememberClock()
-    val level by animateFloatAsState(if (active) 1f else 0.15f, tween(400), label = "bars")
+    val level by animateFloatAsState(if (active) 1f else 0.15f, tween(Motion.ENTER, easing = Motion.EaseOut), label = "bars")
     Canvas(modifier) {
         val t = clock.value
         val w = size.width / (bars * 2 - 1)

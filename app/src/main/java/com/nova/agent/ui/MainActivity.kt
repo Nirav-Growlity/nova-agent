@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,8 +56,8 @@ class MainActivity : ComponentActivity() {
                             targetState = tab,
                             transitionSpec = {
                                 val dir = if (targetState > initialState) 1 else -1
-                                (fadeIn(tween(300, delayMillis = 60, easing = NovaEase)) + slideInHorizontally(tween(360, easing = NovaEase)) { dir * it / 24 }) togetherWith
-                                    (fadeOut(tween(140)) + slideOutHorizontally(tween(220, easing = NovaEase)) { -dir * it / 32 })
+                                (fadeIn(tween(Motion.ENTER, easing = Motion.EaseOut)) + slideInHorizontally(tween(Motion.ENTER, easing = Motion.EaseOut)) { dir * it / 24 }) togetherWith
+                                    (fadeOut(tween(Motion.exit(Motion.QUICK), easing = Motion.EaseOut)) + slideOutHorizontally(tween(Motion.exit(Motion.ENTER), easing = Motion.EaseOut)) { -dir * it / 32 })
                             },
                             modifier = Modifier.weight(1f),
                             label = "tabs",
@@ -75,7 +74,7 @@ class MainActivity : ComponentActivity() {
                             // Scrolling screens fade out above the dock instead of ending on a hard edge.
                             // Talk has its composer there, so it gets no fade.
                             if (tab != 0) Box(Modifier.align(Alignment.TopCenter).offset(y = (-28).dp).fillMaxWidth().height(28.dp)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Nova.night.copy(alpha = 0.9f)))))
+                                .background(Brush.verticalGradient(*easedStops(Nova.night.copy(alpha = 0.9f), from = 0f, to = 1f))))
                             NovaNavBar(tab, state) { tab = it }
                         }
                     }
