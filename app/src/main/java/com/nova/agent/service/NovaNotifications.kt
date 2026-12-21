@@ -207,7 +207,7 @@ class NovaNotifications(private val context: Context) {
 
     private fun routineChannel(silent: Boolean) = if (silent) CHANNEL_ROUTINES_QUIET else CHANNEL_ROUTINES
 
-    private fun routineNotificationId(routineId: String) = ROUTINE_ID_BASE + (routineId.hashCode() and 0xFFFF)
+    private fun routineNotificationId(routineId: String) = ROUTINE_ID_BASE + (routineId.hashCode() and 0x0FFFFFFF)
 
     fun postMicNeedsRestart() {
         manager.notify(

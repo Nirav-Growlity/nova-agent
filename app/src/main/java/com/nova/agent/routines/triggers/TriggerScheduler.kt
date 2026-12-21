@@ -72,23 +72,28 @@ class TriggerScheduler(
             val event = r.trigger?.event ?: continue
             if (event is TriggerEvent.Place) continue
             val sig = signature(r)
-            val prev = before[r.id]
-            val handled = if (prev != null && prev.signature == sig) minOf(prev.handledUpTo, now) else now
-            val last = TriggerTimes.latestBetween(event, at(handled, z), at(now, z))?.toInstant()?.toEpochMilli()
+            val prev = before[r.id]?.takeIf { it.signature == sig }
+            // A small step back (network time) keeps what was handled, so the same fire isn't
+            // posted twice; a bigger one (the user set the clock back) starts again from now.
+            val keep = prev != null && prev.handledUpTo > now && prev.handledUpTo - now <= BACKWARD_TOLERANCE_MS
+            val handled = when {
+                keep -> prev!!.handledUpTo
+                prev != null -> minOf(prev.handledUpTo, now)
+                else -> now
+            }
+            val last = if (keep) null else TriggerTimes.latestBetween(event, at(handled, z), at(now, z))?.toInstant()?.toEpochMilli()
             when {
                 last == null -> Unit
                 now - last <= grace -> due += r
                 else -> log.info("TRIGGER \"${r.name}\": missed ${describe(last, z)}, too late to post")
             }
-            after[r.id] = TriggerState(sig, now)
-            TriggerTimes.next(event, at(now, z))?.toInstant()?.toEpochMilli()?.let { t -> if (nextAt == null || t < nextAt!!) nextAt = t }
+            val mark = maxOf(handled, now)
+            after[r.id] = TriggerState(sig, mark)
+            TriggerTimes.next(event, at(mark, z))?.toInstant()?.toEpochMilli()?.let { t -> if (nextAt == null || t < nextAt!!) nextAt = t }
         }
 
         state.save(after)
-        for (r in due) {
-            log.info("TRIGGER \"${r.name}\" fired ($reason)")
-            fire(r)
-        }
+        // Armed before anything is posted: a slow or killed post can't leave Nova without its next alarm.
         val armed = nextAt
         if (armed == null) {
             alarm.cancel()
@@ -97,12 +102,22 @@ class TriggerScheduler(
             alarm.set(armed, exact)
             log.info("TRIGGER armed for ${describe(armed, z)}${if (exact) "" else ", inexact"} ($reason)")
         }
+        for (r in due) {
+            log.info("TRIGGER \"${r.name}\" fired ($reason)")
+            try {
+                fire(r)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                log.error("TRIGGER \"${r.name}\": couldn't post (${e.javaClass.simpleName})")
+            }
+        }
         armed
     }
 
     companion object {
         const val GRACE_EXACT_MS = 30 * 60_000L
         const val GRACE_INEXACT_MS = 75 * 60_000L
+        const val BACKWARD_TOLERANCE_MS = 60 * 60_000L
 
         /** When [routine]'s time trigger fires next, for the editor and the list. Null for none or a place. */
         fun nextFire(routine: Routine, now: Long, zone: ZoneId): Long? =

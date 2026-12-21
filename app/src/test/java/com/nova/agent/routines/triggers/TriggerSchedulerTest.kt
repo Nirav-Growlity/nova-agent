@@ -199,6 +199,43 @@ class TriggerSchedulerTest {
         assertEquals(listOf("Good morning"), fired)
     }
 
+    @Test fun `a small clock step backwards doesn't post the same fire twice`() = runTest {
+        routines += morning()
+        val s = scheduler()
+        s.rearm("saved")
+        now = millis(2026, 12, 21, 7, 0) + 5_000
+        s.rearm("alarm")
+        now = millis(2026, 12, 21, 7, 0) - 10_000 // network time steps the clock back
+        s.rearm("time set")
+        assertEquals(millis(2026, 12, 22, 7, 0), alarm.at)
+        now = millis(2026, 12, 21, 7, 0) + 1_000
+        s.rearm("alarm")
+        assertEquals(listOf("Good morning"), fired)
+    }
+
+    @Test fun `the next alarm is set before routines are posted`() = runTest {
+        routines += morning()
+        var armedWhenFired: Long? = null
+        val s = TriggerScheduler({ routines.toList() }, alarm, state, { armedWhenFired = alarm.at }, { now }, { zone }, EventLog())
+        s.rearm("saved")
+        now = millis(2026, 12, 21, 7, 0) + 1_000
+        s.rearm("alarm")
+        assertEquals(millis(2026, 12, 22, 7, 0), armedWhenFired)
+    }
+
+    @Test fun `one failing post doesn't stop the others`() = runTest {
+        routines += morning()
+        routines += morning(id = "r2", name = "Also")
+        val s = TriggerScheduler({ routines.toList() }, alarm, state, {
+            if (it.id == "r1") error("boom") else fired += it.name
+        }, { now }, { zone }, EventLog())
+        s.rearm("saved")
+        now = millis(2026, 12, 21, 7, 0) + 1_000
+        s.rearm("alarm")
+        assertEquals(listOf("Also"), fired)
+        assertEquals(millis(2026, 12, 22, 7, 0), alarm.at)
+    }
+
     @Test fun `the state is saved before the routine is posted`() = runTest {
         routines += morning()
         var savedWhenFired: Map<String, TriggerState>? = null

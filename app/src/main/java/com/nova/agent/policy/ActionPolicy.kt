@@ -212,6 +212,6 @@ class ActionPolicy(
         const val MEMORY_UNTRUSTED_MESSAGE =
             "I won't remember or forget things right after reading messages or another app's screen. Ask me again in a few minutes."
         const val OWN_WORDS_MESSAGE = "I can only do that for something you said yourself."
-        const val UNATTENDED_MESSAGE = "That step needs you. Tap the notification to run the routine yourself."
+        const val UNATTENDED_MESSAGE = "That step needs you, so it didn't run on its own."
     }
 }

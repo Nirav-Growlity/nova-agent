@@ -83,4 +83,35 @@ object RoutineSteps {
         val main = spec.fields.filter { it.required }.mapNotNull { step.args[it.key]?.takeIf(String::isNotBlank) }
         return if (main.isEmpty()) spec.label else "${spec.label}: ${main.joinToString(", ")}"
     }
+
+    /**
+     * Everything the step will do, for create_routine's confirmation: [describe] plus every optional
+     * setting that isn't the default. "Set an alarm: 06:30", "Play music: lofi (music app: Spotify)".
+     */
+    fun readBack(step: RoutineStep): String {
+        val spec = spec(step.tool) ?: return step.tool
+        val main = when (step.tool) {
+            "set_alarm" -> {
+                val h = step.args["hour"]?.toIntOrNull()
+                val m = step.args["minute"]?.toIntOrNull()
+                if (h != null && m != null) "${spec.label}: %02d:%02d".format(h, m) else describe(step)
+            }
+            "set_timer" -> step.args["seconds"]?.toIntOrNull()?.let { "${spec.label}: ${duration(it)}" } ?: describe(step)
+            else -> describe(step)
+        }
+        val extras = spec.fields.filter { !it.required }.mapNotNull { f ->
+            val v = step.args[f.key]?.takeIf { it.isNotBlank() && it != f.default } ?: return@mapNotNull null
+            val shown = if (f.kind == StepField.Kind.CHOICE) MusicApp.entries.firstOrNull { it.key == v }?.label ?: v.replace('_', ' ') else v
+            "${f.label.substringBefore(" (").lowercase()}: $shown"
+        }
+        return if (extras.isEmpty()) main else "$main (${extras.joinToString("; ")})"
+    }
+
+    private fun duration(seconds: Int): String = when {
+        seconds % 3600 == 0 -> plural(seconds / 3600, "hour")
+        seconds % 60 == 0 -> plural(seconds / 60, "minute")
+        else -> plural(seconds, "second")
+    }
+
+    private fun plural(n: Int, unit: String) = "$n $unit${if (n == 1) "" else "s"}"
 }

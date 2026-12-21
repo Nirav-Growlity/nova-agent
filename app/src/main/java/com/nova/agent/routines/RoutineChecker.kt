@@ -3,6 +3,7 @@ package com.nova.agent.routines
 import com.nova.agent.apps.InstalledApps
 import com.nova.agent.context.ContactsSource
 import com.nova.agent.tools.ToolRegistry
+import java.time.ZonedDateTime
 
 /**
  * The one save path for a routine, shared by Settings and `create_routine`: RoutineRules against the
@@ -23,6 +24,10 @@ class RoutineChecker(
             // One entry per contact, so two people with the same name are caught.
             contactNames = all.map { it.name },
             phones = all.groupBy({ it.name }, { it.phones }).mapValues { (_, p) -> p.flatten() },
+            savingAt = ZonedDateTime.now(),
+            // Arrival and leaving triggers need a pinned place; none can be pinned yet.
+            places = emptyList(),
+            pinnedPlaces = emptySet(),
         )
     }
 

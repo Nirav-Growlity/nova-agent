@@ -21,6 +21,9 @@ class TriggerReceiver : BroadcastReceiver() {
         graph.scope.launch {
             try {
                 graph.triggers.rearm(reason)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                graph.log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
             } finally {
                 pending.finish()
             }

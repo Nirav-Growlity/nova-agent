@@ -110,5 +110,7 @@ class ToolInput(private val values: Map<*, *>) {
         is String -> v.trim().toIntOrNull()
         else -> null
     }
+    /** A list of objects (create_routine's steps); null when missing or not a list. */
+    fun objects(key: String): List<Map<*, *>>? = (values[key] as? List<*>)?.filterIsInstance<Map<*, *>>()
     override fun toString(): String = values.entries.joinToString(", ") { "${it.key}=${it.value}" }
 }

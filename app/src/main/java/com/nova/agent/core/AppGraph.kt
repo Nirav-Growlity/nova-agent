@@ -30,6 +30,7 @@ import com.nova.agent.tools.ForgetTool
 import com.nova.agent.tools.NextAlarmTool
 import com.nova.agent.policy.PolicyContext
 import com.nova.agent.routines.Routine
+import com.nova.agent.routines.CreateRoutineTool
 import com.nova.agent.routines.RoutineChecker
 import com.nova.agent.routines.triggers.AndroidAlarm
 import com.nova.agent.routines.triggers.ReadyTokens
@@ -122,7 +123,7 @@ class AppGraph(context: Context) {
     )
 
     /** Fixed order: the tools block is part of the cached prompt prefix. */
-    val tools = ToolRegistry(
+    val tools: ToolRegistry = ToolRegistry(
         listOf(
             StartNavigationTool(app, launcher, places, corrections),
             openApp,
@@ -142,9 +143,14 @@ class AppGraph(context: Context) {
             RecallTool(memory),
             NextAlarmTool(app),
             RunRoutineTool(routines::routines, RoutineRunner(log)),
+            // Appended (the tools block is a cached prefix). Lazy: the checker plans steps with these tools.
+            CreateRoutineTool(
+                check = { r -> routineChecker.check(r, routineChecker.env()) },
+                save = { r -> routineChecker.save(r) },
+            ),
         )
     )
-    val routineChecker = RoutineChecker(routines, installedApps, contacts) { tools }
+    val routineChecker: RoutineChecker = RoutineChecker(routines, installedApps, contacts) { tools }
     val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
     val agent = ClaudeAgent(claude, tools, executor, log)
 
@@ -226,9 +232,10 @@ class AppGraph(context: Context) {
                 when {
                     result == null -> postRoutineReady(routine, quiet)
                     result.allDone -> notifications.postRoutineRan(routine.id, routine.name, result.summary, silent = quiet)
+                    // Some steps ran: say what happened rather than offer the whole routine again.
                     else -> {
-                        log.info("TRIGGER \"${routine.name}\": a step needs you, posted instead")
-                        postRoutineReady(routine, quiet)
+                        log.info("TRIGGER \"${routine.name}\": a step needs you")
+                        notifications.postRoutineRan(routine.id, routine.name, result.summary, silent = quiet)
                     }
                 }
             }
@@ -262,7 +269,12 @@ class AppGraph(context: Context) {
             routines.awaitLoaded()
             var reason = "app start"
             routines.all.collect {
-                triggers.rearm(reason)
+                try {
+                    triggers.rearm(reason)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
+                }
                 reason = "routine change"
             }
         }
