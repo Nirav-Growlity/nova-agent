@@ -36,6 +36,7 @@ import com.nova.agent.security.SecretStore
 import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.settings.SettingsRepository
+import com.nova.agent.tools.OutcomeStatus
 import com.nova.agent.voice.speaker.MicKind
 import com.nova.agent.voice.speaker.SpeakerCheck
 import com.nova.agent.voice.speaker.SpeakerVerifier
@@ -418,7 +419,8 @@ class NovaPipeline(
                 session.beginTurn()
                 session.addUserWords(listOf(typed))
                 val outcome = executor.run("run_routine", mapOf("name" to name), Host(channel, SpeakerTrust(SpeakerCheck.owner("typed"))), session)
-                deliver(outcome.userSummary ?: if (outcome.isError) "That routine didn't run." else "Done.", channel)
+                // An answer (no match, "not sure which") comes back NOT_RUN with no summary: say so, never "Done.".
+                deliver(outcome.userSummary ?: if (outcome.status == OutcomeStatus.DONE && !outcome.isError) "Done." else "That routine didn't run.", channel)
             }
         }
     }

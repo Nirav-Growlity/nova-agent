@@ -7,6 +7,8 @@ import com.nova.agent.context.ContactsSource
 import com.nova.agent.context.MemoryRules
 import com.nova.agent.context.NameMatch
 import com.nova.agent.context.NameMatcher
+import com.nova.agent.context.PhoneChoice
+import com.nova.agent.context.PhoneNumber
 import com.nova.agent.core.ContextText
 import com.nova.agent.core.Fuzzy
 import com.nova.agent.policy.ActionPolicy
@@ -16,7 +18,12 @@ import com.nova.agent.policy.PaymentDenylist
  * What the phone knows when a routine is saved. Null lists skip that check (on load, before the app
  * and contact lists exist); the tools resolve names again at run time anyway.
  */
-data class RoutineEnv(val apps: List<LaunchableApp>?, val contactNames: List<String>?) {
+data class RoutineEnv(
+    val apps: List<LaunchableApp>?,
+    val contactNames: List<String>?,
+    /** Each contact's numbers, to check a text or call step can pick one without asking. */
+    val phones: Map<String, List<PhoneNumber>>? = null,
+) {
     companion object {
         val STRUCTURE_ONLY = RoutineEnv(null, null)
     }
@@ -91,6 +98,17 @@ object RoutineRules {
             }
         }
         if (step.tool == "use_app" && PaymentDenylist.isPaymentUiText(args["task"])) problem(PAYMENT)
+        // A step can't stop to ask which number, so a contact with several must say which one now.
+        val contact = args["contact"]
+        if (contact != null && spec.fields.any { it.key == "which_number" }) {
+            val choice = env.phones?.get(contact)?.let { PhoneChoice.choose(it, args["which_number"]) }
+            when (choice) {
+                is PhoneChoice.Result.Several ->
+                    problem("$contact has more than one number (${choice.labels.joinToString(", ")}). Fill in which one.")
+                PhoneChoice.Result.NoNumber -> problem("$contact has no phone number.")
+                else -> Unit
+            }
+        }
         return RoutineStep(step.tool, args)
     }
 

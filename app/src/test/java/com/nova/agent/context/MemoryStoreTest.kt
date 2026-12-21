@@ -62,6 +62,8 @@ class MemoryStoreTest {
         assertTrue(File(dir, MemoryStore.FILE + ".bad").exists())
         other.put(boss)
         assertEquals(listOf(boss), other.all.value)
+        other.clear() // Forget everything removes the set-aside copy too
+        assertFalse(File(dir, MemoryStore.FILE + ".bad").exists())
     }
 
     @Test fun `remove, replace and clear`() = runTest {

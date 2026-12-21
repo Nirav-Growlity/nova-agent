@@ -1,6 +1,7 @@
 package com.nova.agent.assistant
 
 import android.service.voice.VoiceInteractionService
+import android.service.voice.VoiceInteractionSession
 import com.nova.agent.graph
 
 /**
@@ -18,6 +19,9 @@ class NovaInteractionService : VoiceInteractionService() {
 
     override fun onReady() {
         super.onReady()
+        // Nova never reads the other app's screen through the assistant: ask the system not to
+        // collect its text or a screenshot at all, whatever "Use screen and app data" says.
+        setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
         active = true
         graph.log.info("Assistant: Nova is the default assistant")
     }

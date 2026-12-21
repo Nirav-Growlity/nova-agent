@@ -27,8 +27,10 @@ class SealedFile(val file: File, private val sealer: Sealer) {
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
+    /** Deletes the file and any set-aside `.bad` copy ("Forget everything" means all of it). */
     fun delete() {
         file.delete()
+        File(file.path + ".bad").delete()
     }
 
     /** Moves an unreadable file out of the way (replacing an older `.bad`). */

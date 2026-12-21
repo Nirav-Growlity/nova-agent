@@ -102,8 +102,9 @@ class ActivityLauncher(
             visible = hasVisibleActivity, locked = locked, screenOff = screenOff, accessibility = a11y != null,
             assistant = assistant, fullScreenIntent = canUseFullScreenIntent, overlay = canDrawOverlays,
         )
-        // Paths before the last can refuse (the service is shutting down, the session didn't show);
-        // then the next one is tried. The last always gives a result.
+        // ACCESSIBILITY can refuse (the service is shutting down); then the next path is tried. ASSISTANT
+        // can't tell: Android blocks a background start silently, so a start it throws on is the only
+        // fall-through. The last path always gives a result.
         var result: LaunchResult? = null
         for (path in LaunchPlanner.candidates(state)) {
             result = when (path) {

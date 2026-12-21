@@ -2,6 +2,7 @@ package com.nova.agent.routines
 
 import com.nova.agent.context.NameMatch
 import com.nova.agent.context.NameMatcher
+import com.nova.agent.core.Fuzzy
 import com.nova.agent.policy.ActionRequest
 import com.nova.agent.policy.ActionTier
 import com.nova.agent.tools.NovaTool
@@ -34,7 +35,9 @@ class RunRoutineTool(
         val asked = input.string("name") ?: return answer("name is empty; ask the user which routine", error = true)
         val all = routines()
         if (all.isEmpty()) return answer("The user has no routines. Tell them they can create one in Nova's Settings, Routines.", error = true)
-        val routine = when (val m = NameMatcher.match(asked, all, { it.name })) {
+        // The exact name first: "Good night" must still run when "Good night music" exists too.
+        val exact = all.firstOrNull { Fuzzy.compact(it.name) == Fuzzy.compact(asked) }
+        val routine = exact ?: when (val m = NameMatcher.match(asked, all, { it.name })) {
             is NameMatch.Unique -> m.match.item
             is NameMatch.Unsure -> return answer(
                 "Not sure which routine '$asked' means: ${m.candidates.joinToString(", ") { it.name }}. Ask the user which one (ask_user).",

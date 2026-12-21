@@ -157,7 +157,8 @@ private fun RoutineEditor(graph: AppGraph, original: Routine, onClose: () -> Uni
             NovaButton("Save routine", {
                 saving = true
                 scope.launch {
-                    val env = RoutineEnv(graph.installedApps.list(), graph.contacts.names())
+                    val contacts = graph.contacts.contacts()
+                    val env = RoutineEnv(graph.installedApps.list(), contacts.map { it.name }.distinct(), contacts.groupBy({ it.name }, { it.phones }).mapValues { (_, p) -> p.flatten() })
                     val result = runCatching { graph.routines.save(original.copy(name = name, steps = steps.toList()), env) }
                     saving = false
                     result.fold(

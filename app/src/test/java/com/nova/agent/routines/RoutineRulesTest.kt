@@ -1,6 +1,7 @@
 package com.nova.agent.routines
 
 import com.nova.agent.apps.LaunchableApp
+import com.nova.agent.context.PhoneNumber
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -123,5 +124,22 @@ class RoutineRulesTest {
         val r = Routine("r", "Call", listOf(step("call_contact", "contact" to "anyone")))
         assertTrue(RoutineRules.validate(r, emptyList(), RoutineEnv.STRUCTURE_ONLY) is RoutineRules.Result.Valid)
         assertTrue(problems(Routine("r", "Nest", listOf(step("run_routine", "name" to "x"))), e = RoutineEnv.STRUCTURE_ONLY).isNotEmpty())
+    }
+
+    @Test fun `a text or call to a contact with several numbers must say which one`() {
+        val phones = mapOf(
+            "Shruti Rao" to listOf(PhoneNumber("98450 11111", "Mobile", false), PhoneNumber("080 2222 3333", "Work", false)),
+            "Rahul Verma" to listOf(PhoneNumber("98450 44444", "Mobile", false)),
+        )
+        val e = RoutineEnv(apps, contacts, phones)
+        val sms = Routine("r", "Leaving", listOf(step("send_sms", "contact" to "shruti rao", "message" to "leaving now")))
+        val p = problems(sms, e = e)
+        assertEquals(0, p.single().step)
+        assertTrue(p.single().message, p.single().message.contains("Mobile, Work"))
+        assertTrue("never digits", p.single().message.none { it.isDigit() })
+        assertTrue(RoutineRules.validate(sms.copy(steps = listOf(sms.steps[0].copy(args = sms.steps[0].args + ("which_number" to "mobile")))), emptyList(), e) is RoutineRules.Result.Valid)
+        assertTrue(RoutineRules.validate(Routine("r", "Call", listOf(step("call_contact", "contact" to "Rahul Verma"))), emptyList(), e) is RoutineRules.Result.Valid)
+        val noNumber = RoutineEnv(apps, contacts, phones + ("Rahul Verma" to emptyList()))
+        assertEquals("Rahul Verma has no phone number.", problems(Routine("r", "Call", listOf(step("call_contact", "contact" to "Rahul Verma"))), e = noNumber).single().message)
     }
 }

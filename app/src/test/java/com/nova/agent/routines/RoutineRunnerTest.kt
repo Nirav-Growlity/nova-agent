@@ -237,4 +237,16 @@ class RoutineRunnerTest {
         val plan = RunRoutineTool({ store }, runner).plan(ToolInput(mapOf("name" to "morning")))
         assertTrue(plan is ToolPlan.Answer)
     }
+
+    @Test fun `a routine's exact name runs it even when a longer name starts the same way`() = runTest {
+        val store = listOf(
+            Routine("a", "Good night", listOf(RoutineStep("play_music", emptyMap()))),
+            Routine("b", "Good night music", listOf(RoutineStep("play_music", emptyMap()))),
+        )
+        val tool = RunRoutineTool({ store }, runner)
+        val short = tool.plan(ToolInput(mapOf("name" to "good night")))
+        assertEquals("run the routine \"Good night\"", (short as ToolPlan.Action).request.summary)
+        val long = tool.plan(ToolInput(mapOf("name" to "Good night music")))
+        assertEquals("run the routine \"Good night music\"", (long as ToolPlan.Action).request.summary)
+    }
 }

@@ -93,7 +93,7 @@ fun MemoryScreen(graph: AppGraph, onBack: () -> Unit) {
             if (!confirmClear) {
                 NovaButton("Forget everything", { confirmClear = true }, tone = Tone.Danger, enabled = facts.isNotEmpty())
             } else {
-                Text("Forget all ${facts.size} facts? This can't be undone.", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
+                Text(if (facts.size == 1) "Forget the one fact Nova remembers? This can't be undone." else "Forget all ${facts.size} facts? This can't be undone.", style = MaterialTheme.typography.bodyMedium, color = Nova.text)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NovaButton("Yes, forget everything", {
                         confirmClear = false
@@ -150,7 +150,7 @@ private fun FactEditor(graph: AppGraph, editing: Fact?, onClose: () -> Unit) {
             NovaButton("Save", {
                 scope.launch {
                     val k = if (kind == FactKind.PREFERENCE) preference.key else key
-                    val names = if (kind == FactKind.PERSON) graph.contacts.names() else emptyList()
+                    val names = if (kind == FactKind.PERSON) graph.contacts.names(limit = Int.MAX_VALUE) else emptyList()
                     when (val v = MemoryRules.check(kind, k, value, names, System.currentTimeMillis())) {
                         is MemoryRules.Verdict.Refuse -> problem = v.toUser
                         is MemoryRules.Verdict.Ok -> {
