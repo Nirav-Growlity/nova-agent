@@ -355,6 +355,20 @@ class NovaPipeline(
     }
 
     /**
+     * The assistant gesture (long-press home or power, corner swipe), while Nova is the default
+     * assistant. Trusted like the earbud button, never like push-to-talk: anyone holding the
+     * phone can make it, so the command is scored by Eagle and unverified until it is. It isn't a
+     * silent trigger, so it listens with the recognizer and normal earcons (WhisperRouting).
+     */
+    fun assistantGesture() {
+        if (_state.value.isBusy) { tts.stop(); return }
+        val base = if (verifier.isActive) SpeakerCheck.unverified("assistant gesture") else SpeakerCheck.assumedOwner("assistant gesture")
+        scope.launch {
+            runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_ASSISTANT, base, whispered = false) }
+        }
+    }
+
+    /**
      * Earbud / headset button long-press (VoiceTriggerActivity). Any app can send that intent, and
      * an unlocked phone doesn't prove a finger is on the earbud, so this is trusted like the wake
      * word, never like push-to-talk: the recorded command is scored by Eagle, and until it is the

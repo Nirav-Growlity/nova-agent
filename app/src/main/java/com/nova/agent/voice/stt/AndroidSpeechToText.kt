@@ -9,6 +9,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.nova.agent.assistant.AssistantRole
 import com.nova.agent.core.EventLog
 import com.nova.agent.core.quietly
 import kotlin.coroutines.resume
@@ -64,7 +65,9 @@ class AndroidSpeechToText(
     private suspend fun attempt(onDevice: Boolean, request: SttRequest, onPartial: (String) -> Unit): Attempt =
         suspendCancellableCoroutine { cont ->
             val recognizer = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            else SpeechRecognizer.createSpeechRecognizer(context)
+            // While Nova is the default assistant, the system default recognizer is Nova's own
+            // proxy; go straight to the real one instead (M6).
+            else SpeechRecognizer.createSpeechRecognizer(context, AssistantRole.recognizerForNova(context))
             val engineName = if (onDevice) "on-device" else "online"
             val handler = Handler(Looper.getMainLooper())
             var finished = false
