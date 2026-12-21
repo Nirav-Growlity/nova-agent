@@ -19,6 +19,8 @@ import com.nova.agent.context.MemoryContext
 import com.nova.agent.context.MemoryStore
 import com.nova.agent.context.Preference
 import com.nova.agent.context.QuietHours
+import com.nova.agent.exec.ActionExecutor
+import com.nova.agent.routines.RoutineStore
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
@@ -117,6 +119,8 @@ class NovaPipeline(
     private val places: PlacesSource,
     private val corrections: CorrectionStore,
     private val memory: MemoryStore,
+    private val routines: RoutineStore,
+    private val executor: ActionExecutor,
     private val lockState: LockState,
     private val conversation: ConversationStore,
     private val log: EventLog,
@@ -379,6 +383,28 @@ class NovaPipeline(
         scope.launch {
             runExclusive(locked = false) {
                 runConversation(UserInput.Typed(clean.ifEmpty { "Here is something I shared." }, shared), channel, SpeakerTrust(SpeakerCheck.owner("typed")))
+            }
+        }
+    }
+
+    /**
+     * Settings → Routines → Run now. Runs as a typed request on the chat channel through the same
+     * run_routine tool and ActionExecutor (so the typed-while-locked rule, the own-words check and
+     * every step's own policy check apply), without a Claude turn: the result is shown as is.
+     */
+    fun runRoutineNow(name: String) {
+        if (_state.value == PipelineState.ENROLLING) return
+        scope.launch {
+            runExclusive(locked = false) {
+                val channel = InputChannel.CHAT
+                val typed = "Run my routine \"$name\""
+                _state.value = PipelineState.ACTING
+                conversation.add(ChatMessage(ChatRole.USER, typed, channel))
+                val session = agent.session
+                session.beginTurn()
+                session.addUserWords(listOf(typed))
+                val outcome = executor.run("run_routine", mapOf("name" to name), Host(channel, SpeakerTrust(SpeakerCheck.owner("typed"))), session)
+                deliver(outcome.userSummary ?: if (outcome.isError) "That routine didn't run." else "Done.", channel)
             }
         }
     }
@@ -692,7 +718,9 @@ class NovaPipeline(
             log.add(NovaEvent.AudioRoute("none (typed)", if (shouldSpeak(channel)) micRouter.describeOutput(audioModes.state.value) else "text only", channel.label))
         }
         conversation.add(ChatMessage(ChatRole.USER, input.display(), channel))
-        memory.awaitLoaded() // so the first request after start sees memory, and its tools do too
+        // So the first request after start sees memory and routines, and its tools do too.
+        memory.awaitLoaded()
+        routines.awaitLoaded()
         val ctx = TurnContext(
             channel = channel,
             audioMode = mode,
@@ -707,6 +735,7 @@ class NovaPipeline(
             apps = apps.list().map { it.label },
             memory = MemoryContext.select(memory.facts(), input.words()),
             quietHoursNow = quietHoursNow(),
+            routines = routines.routines().map { it.name },
         )
         val start = System.nanoTime()
         val untrusted = input is UserInput.Typed && input.shared != null

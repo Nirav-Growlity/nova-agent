@@ -1,0 +1,127 @@
+package com.nova.agent.routines
+
+import com.nova.agent.apps.LaunchableApp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RoutineRulesTest {
+    private val apps = listOf(
+        LaunchableApp("Google", "com.google.android.googlequicksearchbox"),
+        LaunchableApp("YouTube", "com.google.android.youtube"),
+        LaunchableApp("Zepto", "com.zeptoconsumerapp"),
+        LaunchableApp("PhonePe", "com.phonepe.app"),
+        LaunchableApp("Play Store", "com.android.vending"),
+        LaunchableApp("Instagram", "com.instagram.android"),
+        LaunchableApp("Instagram Lite", "com.instagram.lite"),
+    )
+    private val contacts = listOf("Shruti Rao", "Rahul Verma")
+    private val env = RoutineEnv(apps, contacts)
+
+    private fun step(tool: String, vararg args: Pair<String, String>) = RoutineStep(tool, args.toMap())
+
+    private val goodMorning = Routine(
+        "r1", "Good morning",
+        listOf(
+            step("next_alarm"),
+            step("use_app", "app_name" to "google", "task" to "show today's weather"),
+            step("play_music", "query" to "morning playlist", "app" to "any"),
+        ),
+    )
+
+    private fun valid(r: Routine, others: List<Routine> = emptyList()): Routine {
+        val v = RoutineRules.validate(r, others, env)
+        assertTrue("expected valid, got $v", v is RoutineRules.Result.Valid)
+        return (v as RoutineRules.Result.Valid).routine
+    }
+
+    private fun problems(r: Routine, others: List<Routine> = emptyList(), e: RoutineEnv = env): List<RoutineRules.Problem> {
+        val v = RoutineRules.validate(r, others, e)
+        assertTrue("expected invalid, got $v", v is RoutineRules.Result.Invalid)
+        return (v as RoutineRules.Result.Invalid).problems
+    }
+
+    // --- format ----------------------------------------------------------------------------
+
+    @Test fun `routines round trip, including tabs, newlines and equals signs in messages`() {
+        val odd = Routine("r2", "Leaving work", listOf(step("send_sms", "contact" to "Shruti Rao", "message" to "Leaving now\n\tsee you = soon \\o/")))
+        val list = listOf(goodMorning, odd)
+        assertEquals(list, Routines.decode(Routines.encode(list)))
+    }
+
+    @Test fun `corrupt lines are skipped and a routine without steps is dropped`() {
+        val good = Routines.encode(listOf(goodMorning))
+        assertEquals(listOf(goodMorning), Routines.decode("junk\nS\tplay_music\tquery=x\nR\tempty\tNo steps\n$good"))
+    }
+
+    // --- validation ------------------------------------------------------------------------
+
+    @Test fun `a normal routine is valid and apps resolve to their exact label`() {
+        val r = valid(goodMorning)
+        assertEquals("Google", r.steps[1].args["app_name"])
+        assertEquals("any", r.steps[2].args["app"])
+    }
+
+    @Test fun `optional fields get their defaults and unknown fields are dropped`() {
+        val r = valid(Routine("r", "Commute", listOf(step("start_navigation", "destination" to "home", "evil" to "x"))))
+        assertEquals(mapOf("destination" to "home", "travel_mode" to "driving"), r.steps.single().args)
+    }
+
+    @Test fun `only allowlisted tools can be steps`() {
+        for (tool in listOf("run_routine", "remember", "forget", "recall", "remember_correction", "ask_user", "tap", "made_up")) {
+            assertTrue(tool, problems(Routine("r", "Bad one", listOf(step(tool)))).isNotEmpty())
+        }
+    }
+
+    @Test fun `step and use_app caps`() {
+        val eleven = (1..11).map { step("next_alarm") }
+        assertTrue(problems(Routine("r", "Too long", eleven)).any { it.step == null })
+        val apps = (1..4).map { step("use_app", "app_name" to "YouTube", "task" to "search lofi") }
+        assertTrue(problems(Routine("r", "Too many apps", apps)).any { it.step == null })
+        assertTrue(problems(Routine("r", "Empty", emptyList())).isNotEmpty())
+    }
+
+    @Test fun `names must be real and unique`() {
+        problems(goodMorning.copy(name = " "))
+        problems(goodMorning.copy(name = "Ok")) // run_routine could never match it as the user's own words
+        problems(goodMorning.copy(name = "x".repeat(41)))
+        problems(goodMorning.copy(id = "other", name = "good  MORNING"), others = listOf(goodMorning))
+        valid(goodMorning, others = listOf(goodMorning)) // editing itself is fine
+    }
+
+    @Test fun `numbers and secrets can't be in any step`() {
+        assertTrue(problems(Routine("r", "Bad", listOf(step("send_sms", "contact" to "Shruti Rao", "message" to "call 98450 12345")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Bad", listOf(step("use_app", "app_name" to "YouTube", "task" to "type my password hunter2")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Bad", listOf(step("start_navigation", "destination" to "the OTP office")))).isNotEmpty())
+    }
+
+    @Test fun `payment apps, payment tasks and guarded system apps are refused at save time`() {
+        assertTrue(problems(Routine("r", "Pay", listOf(step("open_app", "app_name" to "PhonePe")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Pay", listOf(step("use_app", "app_name" to "Zepto", "task" to "add milk and check out")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Store", listOf(step("use_app", "app_name" to "Play Store", "task" to "update apps")))).isNotEmpty())
+        // A message that mentions paying is still a message; the policy checks payments at run time.
+        valid(Routine("r", "Rent", listOf(step("send_sms", "contact" to "Shruti Rao", "message" to "I'll pay the rent today"))))
+    }
+
+    @Test fun `apps and contacts must resolve to exactly one`() {
+        assertTrue(problems(Routine("r", "Insta", listOf(step("open_app", "app_name" to "insta")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Nope", listOf(step("open_app", "app_name" to "Snapchat")))).isNotEmpty())
+        val r = valid(Routine("r", "Call", listOf(step("call_contact", "contact" to "shruti"))))
+        assertEquals("Shruti Rao", r.steps.single().args["contact"])
+        assertTrue(problems(Routine("r", "Who", listOf(step("call_contact", "contact" to "Nobody Known")))).isNotEmpty())
+    }
+
+    @Test fun `numbers in fields are range-checked`() {
+        assertTrue(problems(Routine("r", "Alarm", listOf(step("set_alarm", "hour" to "25", "minute" to "0")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Timer", listOf(step("set_timer", "seconds" to "0")))).isNotEmpty())
+        assertTrue(problems(Routine("r", "Media", listOf(step("media_control", "command" to "explode")))).isNotEmpty())
+        valid(Routine("r", "Alarm", listOf(step("set_alarm", "hour" to "6", "minute" to "30"))))
+    }
+
+    @Test fun `structural checks run without the phone's lists`() {
+        // On load the app has no app or contact lists yet: only structure is checked.
+        val r = Routine("r", "Call", listOf(step("call_contact", "contact" to "anyone")))
+        assertTrue(RoutineRules.validate(r, emptyList(), RoutineEnv.STRUCTURE_ONLY) is RoutineRules.Result.Valid)
+        assertTrue(problems(Routine("r", "Nest", listOf(step("run_routine", "name" to "x"))), e = RoutineEnv.STRUCTURE_ONLY).isNotEmpty())
+    }
+}

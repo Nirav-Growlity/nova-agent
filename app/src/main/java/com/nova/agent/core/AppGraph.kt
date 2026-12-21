@@ -26,6 +26,10 @@ import com.nova.agent.tools.AskUserTool
 import com.nova.agent.tools.CallContactTool
 import com.nova.agent.tools.ContactResolver
 import com.nova.agent.tools.ForgetTool
+import com.nova.agent.tools.NextAlarmTool
+import com.nova.agent.routines.RoutineRunner
+import com.nova.agent.routines.RoutineStore
+import com.nova.agent.routines.RunRoutineTool
 import com.nova.agent.tools.RecallTool
 import com.nova.agent.tools.RememberTool
 import com.nova.agent.tools.MediaControlTool
@@ -80,6 +84,7 @@ class AppGraph(context: Context) {
     val contacts = ContactsSource(app)
     val corrections = CorrectionStore(app, scope, log)
     val memory = MemoryStore(app.filesDir, scope, log)
+    val routines = RoutineStore(app.filesDir, scope, log)
     val places = PlacesSource(settings, memory)
     val phoneNotifications = NotificationsSource(app, installedApps)
 
@@ -121,6 +126,8 @@ class AppGraph(context: Context) {
             RememberTool(memory, contacts),
             ForgetTool(memory),
             RecallTool(memory),
+            NextAlarmTool(app),
+            RunRoutineTool(routines::routines, RoutineRunner(log)),
         )
     )
     val executor = ActionExecutor(tools, policy, { lockState.isDeviceLocked }, log, conversation)
@@ -151,6 +158,8 @@ class AppGraph(context: Context) {
         places = places,
         corrections = corrections,
         memory = memory,
+        routines = routines,
+        executor = executor,
         lockState = lockState,
         conversation = conversation,
         log = log,
