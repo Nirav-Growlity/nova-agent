@@ -28,6 +28,7 @@ import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.tools.ActionScope
 import com.nova.agent.tools.NovaTool
+import com.nova.agent.tools.OutcomeStatus
 import com.nova.agent.tools.ToolOutcome
 import com.nova.agent.tools.ToolRegistry
 import java.util.Base64
@@ -124,6 +125,7 @@ class ScreenAgent(
             return ToolOutcome(
                 "STOPPED: the user stopped Nova ($why). Nothing more was done. Tell the user \"Stopped.\" and don't try again.",
                 isError = true,
+                status = OutcomeStatus.CANCELLED,
             )
         }
         return result ?: ToolOutcome("The task ended without a result.", isError = true)
@@ -145,7 +147,7 @@ class ScreenAgent(
                 TypeTextTool(screen), ScrollTool(screen), BackTool(screen), WaitForTool(screen),
             ) + sharedTools
         )
-        val executor = ActionExecutor(registry, policy, lockState, log, conversation)
+        val executor = ActionExecutor(registry, policy, { lockState.isDeviceLocked }, log, conversation)
         val host = BudgetedHost(scope.host, budget)
         log.info("SCREEN task: $task${app?.let { " (in ${it.label})" }.orEmpty()}")
 
@@ -260,7 +262,11 @@ class ScreenAgent(
                 val input = runCatching { use._input().convert(Map::class.java) as Map<*, *> }.getOrDefault(emptyMap<String, Any>())
                 executor.run(use.name(), input, host, scope.session).also {
                     // Also after an action: "Tapped. Screen now: REFUSED …" (a payment app came up).
-                    if (it.text.contains(REFUSED_MARK)) refused = it
+                    // The status says FORBIDDEN/DENIED; a read refusal inside "Screen now:" only has the text.
+                    if (it.text.contains(REFUSED_MARK)) {
+                        refused = if (it.status == OutcomeStatus.DENIED || it.status == OutcomeStatus.FORBIDDEN) it
+                        else it.copy(status = OutcomeStatus.FORBIDDEN)
+                    }
                 }
             }
             ContentBlockParam.ofToolResult(toolResult(use.id(), outcome))

@@ -5,11 +5,11 @@ import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
 import com.nova.agent.core.ConversationStore
 import com.nova.agent.core.EventLog
-import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.policy.PolicyDecision
 import com.nova.agent.tools.ActionScope
+import com.nova.agent.tools.OutcomeStatus
 import com.nova.agent.tools.ToolInput
 import com.nova.agent.tools.ToolOutcome
 import com.nova.agent.tools.ToolPlan
@@ -17,27 +17,30 @@ import com.nova.agent.tools.ToolRegistry
 
 /**
  * Runs one tool call. Every action goes ActionPolicy -> (confirm) -> (cancel window) -> execute;
- * there is no other path to [ToolPlan.Action.execute].
+ * there is no other path to [ToolPlan.Action.execute]. A routine's steps (M6) come back in here
+ * through [ActionScope.runTool], so each step is checked exactly like a call from Claude.
+ *
+ * [deviceLocked] is read at decision time (LockState in the app, a fake in tests).
  */
 class ActionExecutor(
     private val registry: ToolRegistry,
     private val policy: ActionPolicy,
-    private val lockState: LockState,
+    private val deviceLocked: () -> Boolean,
     private val log: EventLog,
     private val conversation: ConversationStore,
 ) {
     suspend fun run(toolName: String, input: Map<*, *>, host: InteractionHost, session: AgentSession): ToolOutcome {
-        val tool = registry[toolName] ?: return ToolOutcome("Unknown tool $toolName", isError = true)
+        val tool = registry[toolName] ?: return ToolOutcome("Unknown tool $toolName", isError = true, status = OutcomeStatus.NOT_RUN)
         val toolInput = ToolInput(input)
         log.add(NovaEvent.ToolCall(toolName, toolInput.toString()))
         conversation.add(ChatMessage(ChatRole.TOOL, "$toolName($toolInput)"))
 
         val outcome = when (val plan = tool.plan(toolInput)) {
-            is ToolPlan.Answer -> plan.outcome
+            is ToolPlan.Answer -> plan.outcome.let { if (it.status == OutcomeStatus.DONE) it.copy(status = OutcomeStatus.NOT_RUN) else it }
             is ToolPlan.AskUser -> {
                 val answer = host.askUser(plan.question)
-                if (answer == null) ToolOutcome("The user did not answer.")
-                else ToolOutcome("The user answered: $answer").also { session.addUserWords(listOf(answer)) }
+                if (answer == null) ToolOutcome("The user did not answer.", status = OutcomeStatus.NOT_RUN)
+                else ToolOutcome("The user answered: $answer", status = OutcomeStatus.NOT_RUN).also { session.addUserWords(listOf(answer)) }
             }
             is ToolPlan.Action -> runAction(plan, host, session)
         }
@@ -50,6 +53,7 @@ class ActionExecutor(
         val context = host.policyContext().copy(
             untrustedContentSeen = session.untrustedContentSeen,
             userWords = session.userWords(),
+            turnWords = session.turnWords(),
         )
         val decision = policy.evaluate(plan.request, context)
         log.add(NovaEvent.Policy(plan.request.summary, decision::class.simpleName.orEmpty(), decision.reason))
@@ -60,16 +64,20 @@ class ActionExecutor(
                 "REFUSED by the phone's safety policy (${decision.reason}). Tell the user exactly: \"${decision.message}\" " +
                     "Do not retry or look for another way to do it.",
                 isError = true,
+                status = if (decision.forbidden) OutcomeStatus.FORBIDDEN else OutcomeStatus.DENIED,
+                userSummary = decision.message,
             )
             is PolicyDecision.Confirm -> {
-                if (decision.requireUnlock && lockState.isDeviceLocked) {
+                if (decision.requireUnlock && deviceLocked()) {
                     return ToolOutcome(
                         "Not done: this needs the phone unlocked (${decision.reason}). Tell the user: \"${decision.unlockHint}\"",
                         isError = true,
+                        status = OutcomeStatus.NEEDS_UNLOCK,
+                        userSummary = decision.unlockHint,
                     )
                 }
                 if (!host.confirm(decision.prompt)) {
-                    return ToolOutcome("The user did not confirm, so nothing was done. Acknowledge briefly.")
+                    return ToolOutcome("The user did not confirm, so nothing was done. Acknowledge briefly.", status = OutcomeStatus.DECLINED)
                 }
             }
             is PolicyDecision.Allow -> Unit
@@ -77,16 +85,19 @@ class ActionExecutor(
 
         plan.cancelWindowAnnouncement?.let { announcement ->
             if (!host.cancelWindow(announcement)) {
-                return ToolOutcome("The user cancelled; nothing was done. Acknowledge with a word or two.")
+                return ToolOutcome("The user cancelled; nothing was done. Acknowledge with a word or two.", status = OutcomeStatus.CANCELLED)
             }
         }
         host.onActionEvent(plan.request.summary)
+        val scope = ActionScope(host, session) { name, input, stepHost -> run(name, input, stepHost, session) }
         return try {
-            plan.execute(ActionScope(host, session))
+            plan.execute(scope).let {
+                if (it.status == OutcomeStatus.DONE && it.isError) it.copy(status = OutcomeStatus.FAILED) else it
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // keep "Stop" / cancel working
         } catch (e: Exception) {
-            ToolOutcome("Failed: ${e.message}", isError = true)
+            ToolOutcome("Failed: ${e.message}", isError = true, status = OutcomeStatus.FAILED)
         }
     }
 }

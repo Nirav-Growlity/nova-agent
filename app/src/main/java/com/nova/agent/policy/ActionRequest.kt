@@ -28,6 +28,18 @@ data class ActionRequest(
      * Permission, installer and system screens are then off limits, and Settings needs a yes.
      */
     val drivesScreen: Boolean = false,
+    /**
+     * Saves or deletes remembered facts (M6). Refused once untrusted text (notifications, shared
+     * text, another app's screen) is in the session, and needs a voice that is probably the owner's.
+     */
+    val savesMemory: Boolean = false,
+    /**
+     * Words the user must have said or typed themselves, as whole words: a remembered name, or the
+     * full name of a routine to run. Null when nothing needs matching.
+     */
+    val requiredUserWords: String? = null,
+    /** [requiredUserWords] must be in this request's own words, not anywhere in the session. */
+    val wordsThisTurn: Boolean = false,
 )
 
 /** Who is asking, and in what situation. */
@@ -47,6 +59,8 @@ data class PolicyContext(
     val untrustedContentSeen: Boolean = false,
     /** What the user actually said or typed this session (all speech alternatives). */
     val userWords: List<String> = emptyList(),
+    /** What the user said or typed in the current request only (all speech alternatives, plus answers). */
+    val turnWords: List<String> = emptyList(),
 )
 
 sealed class PolicyDecision {

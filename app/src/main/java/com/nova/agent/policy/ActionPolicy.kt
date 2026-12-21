@@ -12,6 +12,8 @@ import com.nova.agent.core.Fuzzy
  *     permission/installer/system screens) win over everything.
  *  2. Typed commands need an unlocked phone.
  *  3. Learning a correction needs the user's own words and no untrusted text in the session.
+ *     Saving or deleting memory (M6) needs no untrusted text in the session; a remembered name and
+ *     a routine's name must be the user's own words (a routine's, in this very request).
  *  4. Escalation to SENSITIVE: UI text (e.g. a "Send" button), any screen action in system
  *     Settings, or personal content read out by voice through the phone speaker.
  *  5. Voice that might not be the owner (low speaker confidence, whispers) is limited to SAFE,
@@ -38,6 +40,7 @@ class ActionPolicy(
         }
 
         request.learnsFrom?.let { heard -> learningRefusal(heard, context)?.let { return it } }
+        memoryRefusal(request, context)?.let { return it }
 
         val escalated = request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
         val inSettings = request.drivesScreen && PaymentDenylist.isSystemSettingsPackage(request.targetPackage)
@@ -47,7 +50,7 @@ class ActionPolicy(
 
         // Reading personal content and learning names are SAFE but still need a voice that is
         // probably the owner's: a locked-phone push-to-talk or a stranger gets neither.
-        val needsOwner = tier != ActionTier.SAFE || request.readsPersonalContent || request.learnsFrom != null
+        val needsOwner = tier != ActionTier.SAFE || request.readsPersonalContent || request.learnsFrom != null || request.savesMemory
         if (context.channel.isVoice && needsOwner) {
             val lowConfidence = context.speakerConfidence < lowConfidenceThreshold
             val unsureWhisper = context.whisper && context.speakerConfidence < whisperConfidenceThreshold
@@ -111,6 +114,26 @@ class ActionPolicy(
     }
 
     /**
+     * Memory changes what later requests do ("call my boss" reaches whoever is remembered), and a
+     * routine runs several actions, so neither may be triggered by text the user didn't write.
+     */
+    private fun memoryRefusal(request: ActionRequest, context: PolicyContext): PolicyDecision.Deny? {
+        if (request.savesMemory && context.untrustedContentSeen) {
+            return PolicyDecision.Deny(MEMORY_UNTRUSTED_MESSAGE, "untrusted content in this session", forbidden = false)
+        }
+        val required = request.requiredUserWords ?: return null
+        val pool = if (request.wordsThisTurn) context.turnWords else context.userWords
+        if (pool.none { saidAsWholeWords(required, it) }) {
+            return PolicyDecision.Deny(
+                OWN_WORDS_MESSAGE,
+                "\"$required\" is not in the user's own words${if (request.wordsThisTurn) " in this request" else ""}",
+                forbidden = false,
+            )
+        }
+        return null
+    }
+
+    /**
      * [heard] is one or more whole words of [said], ignoring spacing ("shooty" matches "call shoo
      * tea"), and long enough to mean something. A fragment ("a", "ru" inside "Ruchi") doesn't count,
      * or one correction could take over a common word.
@@ -160,5 +183,8 @@ class ActionPolicy(
         const val PAYMENT_MESSAGE = "That's a payment step, over to you."
         const val SECRET_FIELD_MESSAGE = "That's a password or code field, over to you."
         const val SYSTEM_SCREEN_MESSAGE = "That's a permission or system screen, over to you."
+        const val MEMORY_UNTRUSTED_MESSAGE =
+            "I won't remember or forget things right after reading messages or another app's screen. Ask me again in a few minutes."
+        const val OWN_WORDS_MESSAGE = "I can only do that for something you said yourself."
     }
 }

@@ -15,6 +15,10 @@ import com.nova.agent.audio.Earcon
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
 import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.MemoryContext
+import com.nova.agent.context.MemoryStore
+import com.nova.agent.context.Preference
+import com.nova.agent.context.QuietHours
 import com.nova.agent.context.PlacesSource
 import com.nova.agent.core.ChatMessage
 import com.nova.agent.core.ChatRole
@@ -112,6 +116,7 @@ class NovaPipeline(
     private val contacts: ContactsSource,
     private val places: PlacesSource,
     private val corrections: CorrectionStore,
+    private val memory: MemoryStore,
     private val lockState: LockState,
     private val conversation: ConversationStore,
     private val log: EventLog,
@@ -687,6 +692,7 @@ class NovaPipeline(
             log.add(NovaEvent.AudioRoute("none (typed)", if (shouldSpeak(channel)) micRouter.describeOutput(audioModes.state.value) else "text only", channel.label))
         }
         conversation.add(ChatMessage(ChatRole.USER, input.display(), channel))
+        memory.awaitLoaded() // so the first request after start sees memory, and its tools do too
         val ctx = TurnContext(
             channel = channel,
             audioMode = mode,
@@ -695,10 +701,12 @@ class NovaPipeline(
             speakerConfidence = trust.current.confidence,
             repliesSpoken = shouldSpeak(channel),
             localTime = LOCAL_TIME.format(ZonedDateTime.now()),
-            places = places.places(),
+            places = places.typed(),
             contacts = contacts.names(CONTACTS_IN_CONTEXT),
             learned = corrections.all.value,
             apps = apps.list().map { it.label },
+            memory = MemoryContext.select(memory.facts(), input.words()),
+            quietHoursNow = quietHoursNow(),
         )
         val start = System.nanoTime()
         val untrusted = input is UserInput.Typed && input.shared != null
@@ -718,7 +726,7 @@ class NovaPipeline(
 
     private suspend fun speak(text: String) {
         val mode = audioModes.mode
-        val volume = WhisperRouting.replyVolume(mode, conversationWhispered, settings.current.phoneTtsVolume)
+        val volume = WhisperRouting.replyVolume(mode, conversationWhispered, settings.current.phoneTtsVolume, quietHoursNow())
         if (volume == null) {
             log.info("Whispered request in Phone mode: reply shown as text only")
             return
@@ -729,9 +737,17 @@ class NovaPipeline(
         log.add(NovaEvent.Stage("tts", (System.nanoTime() - start) / 1_000_000))
     }
 
-    /** Voice always gets a spoken reply; typed commands only in the modes the user enabled. */
+    /** The user's remembered quiet hours (M6) cover the current local time. */
+    private fun quietHoursNow(): Boolean {
+        val q = memory.preference(Preference.QUIET_HOURS)?.let(QuietHours::parse) ?: return false
+        val now = java.time.LocalTime.now()
+        return q.isQuiet(now.hour * 60 + now.minute)
+    }
+
+    /** Voice always gets a spoken reply; typed commands only in the modes the user enabled, never in quiet hours. */
     private fun shouldSpeak(channel: InputChannel): Boolean = when {
         channel.isVoice -> true
+        quietHoursNow() -> false
         audioModes.mode == AudioMode.EARPHONE -> settings.current.speakTextRepliesInEarphone
         else -> settings.current.speakTextRepliesInPhone
     }

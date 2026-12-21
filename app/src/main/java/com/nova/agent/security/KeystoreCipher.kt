@@ -13,7 +13,11 @@ import javax.crypto.spec.GCMParameterSpec
  * device supports it). Output is `IV (12 bytes) || ciphertext+tag`. One alias per kind of data,
  * so API keys and voiceprints don't share a key.
  */
-class KeystoreCipher(private val alias: String) {
+class KeystoreCipher(private val alias: String) : Sealer {
+
+    override fun seal(plain: ByteArray): ByteArray = encrypt(plain)
+
+    override fun open(sealed: ByteArray): ByteArray = decrypt(sealed)
 
     fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)

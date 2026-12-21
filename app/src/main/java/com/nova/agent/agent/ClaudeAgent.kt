@@ -59,6 +59,7 @@ class ClaudeAgent(
             "I need a Claude API key first. Add it in Nova's settings.", "no_api_key"
         )
         if (System.currentTimeMillis() - lastActivity > SESSION_TIMEOUT_MS) resetConversation()
+        session.beginTurn()
         session.addUserWords(userWords)
         if (untrusted) session.markUntrusted()
         val rollbackTo = history.size

@@ -4,6 +4,7 @@ import com.nova.agent.context.Contact
 import com.nova.agent.context.ContactsSource
 import com.nova.agent.context.CorrectionKind
 import com.nova.agent.context.CorrectionStore
+import com.nova.agent.context.MemoryStore
 import com.nova.agent.context.NameMatch
 import com.nova.agent.context.NameMatcher
 import com.nova.agent.context.PhoneChoice
@@ -17,6 +18,7 @@ import com.nova.agent.context.PhoneNumber
 class ContactResolver(
     private val contacts: ContactsSource,
     private val corrections: CorrectionStore,
+    private val memory: MemoryStore,
 ) {
     sealed class Result {
         data class Found(
@@ -34,7 +36,7 @@ class ContactResolver(
             return reply("Nova can't read contacts: the Contacts permission is off. Tell the user to allow it in Nova's setup.")
         }
         val all = contacts.contacts()
-        return when (val match = NameMatcher.match(query, all, { it.name }, corrections.aliases(CorrectionKind.CONTACT))) {
+        return when (val match = NameMatcher.match(query, all, { it.name }, aliases())) {
             is NameMatch.NotFound -> reply(
                 "No contact matches '$query'. Ask the user to say the name again, or ask who they meant."
             )
@@ -50,6 +52,9 @@ class ContactResolver(
             is NameMatch.Unique -> pickNumber(match.match.item, whichNumber)
         }
     }
+
+    /** Learned mishearings plus remembered people ("my boss" -> Rahul Verma); a remembered person wins. */
+    private fun aliases(): Map<String, String> = corrections.aliases(CorrectionKind.CONTACT) + memory.contactAliases()
 
     private fun pickNumber(contact: Contact, whichNumber: String?): Result =
         when (val choice = PhoneChoice.choose(contact.phones, whichNumber)) {

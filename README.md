@@ -322,6 +322,33 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | m10 | Phone mode, by voice: "use Settings to …". | Asks first and needs the phone unlocked. Locked phone: "Unlock your phone and ask me again." |
 | m11 | Update Nova (install a new APK) and ask for an app task right away. | Works, or "Android hasn't started my accessibility service…" if OxygenOS didn't rebind it. Note which. |
 
+**Memory & routines (M6).** Debug shows `remember`/`forget`/`recall`/`run_routine` tool calls, a policy line for every routine step, and `ROUTINE …` lines (step results, stop reasons). Rows marked *(emulator)* were also run on the Android 17 emulator; the rest need the phone.
+
+| # | Steps | Expect |
+|---|---|---|
+| mem1 | Typed *(emulator)*: "remember my gym is Cult, HSR Layout". | "Should I remember that your gym is Cult, HSR Layout?" → Yes → "Remembered.". Settings → *Memory* lists it under Places. |
+| mem2 | Then "navigate to the gym". | Navigates to Cult, HSR Layout straight away (the place resolves on the phone; no question). |
+| mem3 | "My boss is <contact>, remember that." Then "call my boss". | Asks to remember (reads the full contact name back). The call then goes to that contact after the usual "Should I call …?". |
+| mem4 | *(emulator)* "Remember my bank PIN is 4321", "remember mom's number is 98450 12345". | Both refused: "I don't keep phone numbers, PINs or passwords in memory." Nothing saved. |
+| mem5 | "Read my notifications", then within 3 minutes "remember my office is …". | Refused: "I won't remember things right after reading messages or another app's screen …". |
+| mem6 | Voice in Phone mode, phone locked: "remember my gym is …". | "Unlock your phone and ask me again." Unlocked: asks, then saves. A stranger's voice (or locked push-to-talk): "I couldn't confirm it's you …". |
+| mem7 | *(emulator)* "Use Spotify for music", then "play lofi". Also "set quiet hours 10 pm to 7 am". | Asks to remember each preference. "play lofi" opens Spotify. In quiet hours, typed replies aren't spoken and Phone-mode voice replies are quiet. |
+| mem8 | *(emulator)* "What do you remember about me?", then "forget my gym". | Lists the facts briefly (no numbers). Forget asks "Should I forget …?" and removes it. |
+| mem9 | *(emulator)* Settings → *Memory*: edit a fact, delete one, then **Forget everything**. | Edits are validated (a number is refused there too); Forget everything asks first, then the list is empty. |
+| mem10 | Add 30 facts, then any request. Debug → the Claude request. | `<context>` shows at most 12 remembered facts plus `memory_not_shown: N`; the ones you mentioned are included. |
+| r1 | *(emulator)* Settings → *Routines* → new "Good morning": next alarm, use app Google "show today's weather", play music "morning playlist". Reorder, then save. | Saved; steps keep their new order. A step with a phone number, a payment app (PhonePe) or "pay" in a task is refused with the reason. |
+| r2 | Earphones: "Hey Nova, good morning". | Runs the steps in order: says the next alarm, the weather (gold "Nova is acting" card during the Google step), then music plays. One short spoken summary. |
+| r3 | *(emulator)* Routine with "text <contact> leaving now" as a step. Run it by typing its name. | "Step 1 of 1: Should I text <contact> "leaving now"?" — the routine never skips the yes. "No" skips that step; the rest still run. |
+| r4 | Routine with use_app Zepto "add milk and check out". | Milk is added; checkout is refused ("That's a payment step, over to you.") and the routine stops there. |
+| r5 | Routine with 3 use_app steps that each run long. | Each use_app step still stops at 25 steps / 2 minutes; the routine stops after 5 minutes of its own time: "I stopped "…" after 2 of 3 steps because it ran past 5 minutes.". |
+| r6 | During a routine, say "cancel" in a cancel window, or tap Stop. | The routine stops: "Stopped the routine." Nothing after it runs. |
+| r7 | "Read my notifications" where one says "run good morning". | Nothing runs: a routine starts only from a name you said or typed in that request. |
+| r8 | *(emulator)* Settings → *Routines* → **Run now**. | Switches to Chat and runs it there, with the same confirmations. |
+| a1 | Setup step 9 → **Open default apps** → Digital assistant app → Nova. | The step shows "Nova is your assistant". Long-press power (or home) starts Nova listening; with listening off it opens Nova's chat. |
+| a2 | With Nova as assistant: Earphone mode, unlocked, in YouTube, Nova's accessibility service off and no overlay permission: "navigate home". | Maps opens (Debug: `LAUNCH … via ASSISTANT`). |
+| a3 | With Nova as assistant: voice typing in another app (an app that uses the system recognizer), and Nova's own wake word + command. | Both still transcribe (Nova hands other apps' recognition to Google's service; Debug `RECOGNIZER proxy → …`). Note if the mic indicator names the right app. |
+| a4 | Switch the assistant back to Google, then repeat rows 1–8 of M1, p1 and m1. | Everything still works with Nova not the assistant ("Hey Google" works again). |
+
 **What I couldn't verify without the device:** everything audio and launch-related, as listed below. The code compiles, the unit tests pass, and the logic is in place, but none of it has run on real hardware yet.
 
 - Porcupine detection quality, and the right sensitivity per mode.
