@@ -18,7 +18,16 @@ object SpeechText {
     const val SHORT_CHARS = 25
     const val JOINED_CHARS = 70
 
+    /**
+     * The most a first and a second piece may hold, in letters as spoken ("₹12,650" is long). The
+     * listener waits for all of the first, and the second is made while the first plays. At two
+     * thirds of its speed the Nord 6 needs about 0.5 s plus 0.6 s per second of speech.
+     */
+    private val EARLY_CHARS = listOf(60, 75)
+
     private val SPACES = Regex("\\s+")
+    /** A pause before one of these sounds natural. */
+    private val JOINERS = setOf("and", "but", "or", "so", "because", "with", "which", "while", "to", "from", "in", "on", "at", "for")
     private val ABBREVIATIONS = setOf(
         "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "rd", "no", "vs", "etc", "e.g", "i.e", "approx", "rs", "smt", "shri",
     )
@@ -34,7 +43,34 @@ object SpeechText {
                 out += p
             }
         }
-        return out
+        return startShort(out)
+    }
+
+    private fun startShort(pieces: List<String>): List<String> {
+        val left = ArrayDeque(pieces)
+        val out = mutableListOf<String>()
+        for (limit in EARLY_CHARS) {
+            val piece = left.removeFirstOrNull() ?: break
+            val cut = earlyCut(piece, limit)
+            if (cut == null) { out += piece; continue }
+            out += piece.substring(0, cut)
+            left.addFirst(piece.substring(cut + 1))
+        }
+        return out + left
+    }
+
+    /** The space to cut [piece] at so its start fits [limit]: after a comma, else before a joining word, else between two words. */
+    private fun earlyCut(piece: String, limit: Int): Int? {
+        if (SpokenText.of(piece).length <= limit) return null
+        val spaces = piece.indices.filter { i ->
+            piece[i] == ' ' && i >= MIN_CHARS && piece.length - i > MIN_CHARS && SpokenText.of(piece.substring(0, i)).length <= limit
+        }
+        return spaces.lastOrNull { piece[it - 1] in ",;:" }
+            ?: spaces.lastOrNull { piece.substring(it + 1).substringBefore(' ').lowercase() in JOINERS }
+            // "Rs 500" and "500 rupees" stay together. ("12,200 | to 12,650" above is a natural pause.)
+            ?: spaces.lastOrNull { i ->
+                piece.substring(0, i).substringAfterLast(' ').none(Char::isDigit) && piece.substring(i + 1).substringBefore(' ').none(Char::isDigit)
+            }
     }
 
     private fun joins(last: String, next: String): Boolean {

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nova.agent.core.AppGraph
+import com.nova.agent.reminders.Reminders
 import com.nova.agent.security.Secret
 import com.nova.agent.service.VoiceService
 import com.nova.agent.settings.EarphoneWakeMic
@@ -30,6 +31,7 @@ import com.nova.agent.settings.ModeOverride
 import com.nova.agent.settings.NovaSettings
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.voice.wake.HeyNovaWakeWord
+import java.time.LocalDate
 import kotlinx.coroutines.launch
 
 @Composable
@@ -115,6 +117,15 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
         }
 
         Panel(Modifier.enter(6)) {
+            PanelTitle("Live answers", NovaIcons.Spark)
+            ToggleRow("Search the web", s.liveAnswers, { v -> update { it.copy(liveAnswers = v) } },
+                subtitle = "Weather, scores, news and prices")
+            Hint("Nova looks things up in the background when a question needs it. Searching is free and needs no account; Claude reading the results costs a little on your key. The search words go to Parallel, or to Exa when Parallel doesn't answer.")
+        }
+
+        RemindersPanel(graph, Modifier.enter(7))
+
+        Panel(Modifier.enter(8)) {
             val learned by graph.corrections.all.collectAsState()
             var learnedError by remember { mutableStateOf<String?>(null) }
             PanelTitle("Learned names", NovaIcons.Brain)
@@ -136,7 +147,7 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
             }
         }
 
-        Panel(Modifier.enter(7)) {
+        Panel(Modifier.enter(9)) {
             PanelTitle("Tests", NovaIcons.Flask)
             Text("Wake word: \"${HeyNovaWakeWord.PHRASE}\"", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
             Text("Status: $wake", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
@@ -151,6 +162,34 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
                 NovaButton("Reset chat", { graph.agent.resetConversation(); graph.conversation.clear(); testResult = "Conversation cleared" }, tone = Tone.Danger, icon = NovaIcons.Trash)
             }
             if (testResult.isNotBlank()) StatusPill(testResult, Nova.textFaint)
+        }
+    }
+}
+
+@Composable
+private fun RemindersPanel(graph: AppGraph, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val reminders by graph.reminderStore.all.collectAsState()
+    var error by remember { mutableStateOf<String?>(null) }
+    Panel(modifier) {
+        PanelTitle("Reminders", NovaIcons.Bell)
+        Hint("Say \"remind me to call Mom at 6\". Stored encrypted on this phone only.")
+        error?.let { Hint(it, Nova.danger) }
+        if (!graph.reminderStore.isReadable) Hint("Nova can't read your reminders right now. Restart Nova.", Nova.danger)
+        else if (reminders.isEmpty()) Text("None to come.", style = MaterialTheme.typography.bodyMedium, color = Nova.textFaint)
+        val today = LocalDate.now()
+        reminders.sortedBy { it.at }.forEach { r ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.text, style = MaterialTheme.typography.bodyMedium, color = Nova.text)
+                    Text(Reminders.whenText(r.at, today), style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+                }
+                NovaButton("Cancel", {
+                    scope.launch {
+                        error = runCatching { graph.reminderStore.remove(setOf(r.id)) }.exceptionOrNull()?.let { it.message ?: "Couldn't cancel that reminder." }
+                    }
+                }, tone = Tone.Ghost)
+            }
         }
     }
 }

@@ -49,7 +49,7 @@ fun SpeakingVoiceSection(graph: AppGraph) {
 
     Panel(Modifier.enter(6)) {
         PanelTitle("Speaking voice", NovaIcons.Voice)
-        Hint("A natural voice made on this phone. Until it's downloaded, or if it can't start in time, Nova speaks with Android's voice.")
+        Hint("A natural voice made on this phone. Until it's downloaded, or if it fails, Nova speaks with Android's voice.")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("On-device voice", style = MaterialTheme.typography.titleSmall, color = Nova.text)
@@ -87,7 +87,7 @@ fun SpeakingVoiceSection(graph: AppGraph) {
                         }
                     }
                 }
-                if (resting) Hint("This voice was too slow or failed twice, so Nova is using Android's voice. Play a sample or pick a voice to try it again.", Nova.danger)
+                if (resting) Hint("This voice failed twice, so Nova switched to Android's voice. It tries this one again after 10 minutes, or now if you play a sample or pick a voice.", Nova.danger)
             }
         }
         val playing = preview != null

@@ -20,6 +20,8 @@ import com.nova.agent.core.Fuzzy
  *     and can't have personal content read or teach names either.
  *  6. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode or when the voice
  *     command itself wasn't checked (Direct recognizer mode, or voice check off).
+ *  7. A SAFE action that asked for it ([ActionRequest.confirmIfUntrusted]) is confirmed once
+ *     untrusted text is in the session; a web search ([ActionRequest.sendsToWeb]) once private text is.
  *
  * A routine trigger running on its own (M7, [PolicyContext.unattended]) is not the user: after the
  * FORBIDDEN checks, anything but a plain SAFE action is refused, never asked (see [unattendedRefusal]).
@@ -71,7 +73,13 @@ class ActionPolicy(
         }
 
         return when (tier) {
-            ActionTier.SAFE -> PolicyDecision.Allow(reason = "SAFE")
+            ActionTier.SAFE -> when {
+                request.confirmIfUntrusted && context.untrustedContentSeen ->
+                    PolicyDecision.Confirm("Should I ${request.summary}?", requireUnlock = false, reason = "SAFE, but untrusted content in this session")
+                request.sendsToWeb && context.personalContentSeen ->
+                    PolicyDecision.Confirm("Should I ${request.summary}?", requireUnlock = false, reason = "SAFE, but private content in this session")
+                else -> PolicyDecision.Allow(reason = "SAFE")
+            }
             ActionTier.SENSITIVE -> {
                 val unchecked = context.channel.isVoice && context.commandUnverified
                 PolicyDecision.Confirm(
@@ -111,6 +119,7 @@ class ActionPolicy(
             request.drivesScreen -> "screen actions need the user"
             request.savesMemory || request.learnsFrom != null -> "memory needs the user"
             request.requiredUserWords != null -> "needs the user's own words"
+            request.sendsToWeb -> "a web search needs the user"
             else -> return null
         }
         return PolicyDecision.Deny(UNATTENDED_MESSAGE, "routine trigger, nobody there: $why", forbidden = false)
@@ -124,7 +133,7 @@ class ActionPolicy(
     private fun learningRefusal(heard: String, context: PolicyContext): PolicyDecision.Deny? {
         if (context.untrustedContentSeen) {
             return PolicyDecision.Deny(
-                message = "I won't learn names right after reading messages. Ask me again in a few minutes.",
+                message = "I won't learn names right after reading messages or the web. Ask me again in a few minutes.",
                 reason = "untrusted content in this session",
                 forbidden = false,
             )
@@ -210,7 +219,7 @@ class ActionPolicy(
         const val SECRET_FIELD_MESSAGE = "That's a password or code field, over to you."
         const val SYSTEM_SCREEN_MESSAGE = "That's a permission or system screen, over to you."
         const val MEMORY_UNTRUSTED_MESSAGE =
-            "I won't remember, forget or save routines right after reading messages or another app's screen. Ask me again in a few minutes."
+            "I won't remember, forget or save routines right after reading messages, the web or another app's screen. Ask me again in a few minutes."
         const val OWN_WORDS_MESSAGE = "I can only do that for something you said yourself."
         const val UNATTENDED_MESSAGE = "That step needs you, so it didn't run on its own."
     }

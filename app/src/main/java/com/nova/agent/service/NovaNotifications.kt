@@ -13,6 +13,8 @@ import com.nova.agent.exec.LaunchTrampolineActivity
 import com.nova.agent.input.NotificationActionActivity
 import com.nova.agent.pipeline.PendingPrompt
 import com.nova.agent.pipeline.PipelineState
+import com.nova.agent.reminders.Reminder
+import com.nova.agent.reminders.Reminders
 import com.nova.agent.routines.triggers.ReadyTokens
 import com.nova.agent.routines.triggers.RoutineTapActivity
 import com.nova.agent.routines.triggers.TriggerFire
@@ -45,6 +47,10 @@ class NovaNotifications(private val context: Context) {
                 NotificationChannel(CHANNEL_ALERTS, "Nova alerts", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(CHANNEL_ROUTINES, "Routines", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "A routine's time or place came up. Tap to run it; nothing runs until you do."
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                },
+                NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "What you asked Nova to remind you of, at the time you chose. Also in quiet hours."
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 },
                 // Quiet hours: the same notification with no sound and no heads-up.
@@ -182,6 +188,36 @@ class NovaNotifications(private val context: Context) {
         )
     }
 
+    /** Reminders would be seen: Nova may post, and the user hasn't switched the category off. */
+    val canShowReminders: Boolean
+        get() = manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_REMINDERS)?.importance != NotificationManager.IMPORTANCE_NONE
+
+    /**
+     * Shows a due reminder; false when the user wouldn't see it. The text is hidden on the lock
+     * screen. One notification per reminder, so showing it again doesn't add a second or ring twice.
+     */
+    fun postReminder(reminder: Reminder, late: Boolean): Boolean {
+        if (!canShowReminders) return false
+        val id = REMINDER_ID_BASE + (reminder.id.hashCode() and 0x0FFFFFFF)
+        val at = Reminders.whenText(reminder.at, java.time.LocalDate.now())
+        manager.notify(
+            id,
+            Notification.Builder(context, CHANNEL_REMINDERS)
+                .setSmallIcon(R.drawable.ic_nova)
+                .setContentTitle(reminder.text)
+                .setContentText(if (late) "This was due $at" else "Reminder, $at")
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion("Reminder", CHANNEL_REMINDERS))
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .setContentIntent(activityIntent(Intent(context, MainActivity::class.java), id))
+                .build()
+        )
+        return true
+    }
+
     /** What a routine's simple steps did on the trigger alone. Never spoken. */
     fun postRoutineRan(routineId: String, name: String, summary: String, silent: Boolean) {
         val id = routineNotificationId(routineId)
@@ -200,7 +236,7 @@ class NovaNotifications(private val context: Context) {
         )
     }
 
-    private fun publicVersion(title: String) = Notification.Builder(context, CHANNEL_ROUTINES)
+    private fun publicVersion(title: String, channel: String = CHANNEL_ROUTINES) = Notification.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_nova)
         .setContentTitle(title)
         .build()
@@ -233,11 +269,14 @@ class NovaNotifications(private val context: Context) {
         const val CHANNEL_ALERTS = "nova_alerts"
         const val CHANNEL_ROUTINES = "nova_routines"
         const val CHANNEL_ROUTINES_QUIET = "nova_routines_quiet"
+        const val CHANNEL_REMINDERS = "nova_reminders"
         const val STATUS_ID = 1
         const val RESTART_ID = 2
         const val KEY_TEXT_REPLY = "nova_text_reply"
         private const val LAUNCH_ID_BASE = 1000
         private const val ROUTINE_ID_BASE = 100_000
+        /** Above every routine ID (100,000 plus 28 bits). */
+        private const val REMINDER_ID_BASE = 300_000_000
         private const val LAUNCH_TIMEOUT_MS = 60_000L
     }
 }

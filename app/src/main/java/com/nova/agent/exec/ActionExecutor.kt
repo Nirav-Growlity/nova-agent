@@ -52,6 +52,7 @@ class ActionExecutor(
     private suspend fun runAction(plan: ToolPlan.Action, host: InteractionHost, session: AgentSession): ToolOutcome {
         val context = host.policyContext().copy(
             untrustedContentSeen = session.untrustedContentSeen,
+            personalContentSeen = session.personalContentSeen,
             userWords = session.userWords(),
             turnWords = session.turnWords(),
         )
@@ -101,7 +102,9 @@ class ActionExecutor(
         host.onActionEvent(plan.request.summary)
         val scope = ActionScope(host, session) { name, input, stepHost -> run(name, input, stepHost, session) }
         return try {
-            plan.execute(scope).let {
+            plan.execute(scope).also {
+                if (it.untrusted && plan.request.readsPersonalContent) session.markPersonal()
+            }.let {
                 if (it.status == OutcomeStatus.DONE && it.isError) it.copy(status = OutcomeStatus.FAILED) else it
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

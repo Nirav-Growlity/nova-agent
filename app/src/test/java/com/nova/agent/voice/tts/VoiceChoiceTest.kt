@@ -7,7 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceChoiceTest {
-    private val choice = VoiceChoice()
+    private var clock = 0L
+    private val choice = VoiceChoice { clock }
 
     @Test fun `the downloaded voice speaks only when it is there and picked`() {
         assertEquals(VoiceEngine.NOVA, choice.next(SpeakingVoice.F1, modelReady = true))
@@ -15,7 +16,7 @@ class VoiceChoiceTest {
         assertEquals(VoiceEngine.ANDROID, choice.next(SpeakingVoice.ANDROID, modelReady = true))
     }
 
-    @Test fun `one slow start is forgiven, two in a row rest the voice until reset`() {
+    @Test fun `one failure is forgiven, two in a row rest the voice until reset`() {
         choice.trouble()
         assertEquals(VoiceEngine.NOVA, choice.next(SpeakingVoice.F1, true))
         choice.worked()
@@ -26,6 +27,16 @@ class VoiceChoiceTest {
         assertEquals(VoiceEngine.ANDROID, choice.next(SpeakingVoice.F1, true))
         choice.reset()
         assertEquals(VoiceEngine.NOVA, choice.next(SpeakingVoice.F1, true))
+    }
+
+    @Test fun `a rested voice is tried again after a while, and rests at once if it fails again`() {
+        repeat(2) { choice.trouble() }
+        clock += VoiceChoice.REST_MS - 1
+        assertEquals(VoiceEngine.ANDROID, choice.next(SpeakingVoice.F1, true))
+        clock += 1
+        assertEquals(VoiceEngine.NOVA, choice.next(SpeakingVoice.F1, true))
+        choice.trouble()
+        assertEquals(VoiceEngine.ANDROID, choice.next(SpeakingVoice.F1, true))
     }
 
     private fun voice(name: String, country: String = "US", quality: Int = 400, network: Boolean = false, installed: Boolean = true, language: String = "en") =

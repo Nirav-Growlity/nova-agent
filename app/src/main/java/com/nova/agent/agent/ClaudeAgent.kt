@@ -19,7 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 
-data class AgentReply(val text: String, val stopReason: String)
+/** [sources]: the sites Nova looked at for a live answer, shown in the chat and never spoken. */
+data class AgentReply(val text: String, val stopReason: String, val sources: List<String> = emptyList())
 
 /**
  * Claude, called straight from the phone, with a manual tool-use loop so ActionExecutor (and
@@ -61,10 +62,11 @@ class ClaudeAgent(
         if (System.currentTimeMillis() - lastActivity > SESSION_TIMEOUT_MS) resetConversation()
         session.beginTurn()
         session.addUserWords(userWords)
-        if (untrusted) session.markUntrusted()
+        if (untrusted) session.markPersonal()
         val rollbackTo = history.size
         history += MessageParam.ofUser(userContent)
 
+        val sources = LinkedHashSet<String>()
         try {
             repeat(MAX_STEPS) {
                 val response = call(anthropic)
@@ -73,7 +75,7 @@ class ClaudeAgent(
                 when (stop) {
                     StopReason.TOOL_USE -> {
                         history += response.toParam()
-                        history += MessageParam.ofUserOfContentBlockParams(runTools(response, host))
+                        history += MessageParam.ofUserOfContentBlockParams(runTools(response, host, sources))
                     }
                     StopReason.REFUSAL -> {
                         // Don't keep a refused exchange in history; it would colour the next turns.
@@ -84,7 +86,7 @@ class ClaudeAgent(
                         // A cut-off turn may end in a half-written tool call we must not run.
                         truncate(rollbackTo)
                         val partial = textOf(response)
-                        return@withContext AgentReply(partial.ifBlank { "Sorry, that took too long. Please try again." }, "max_tokens")
+                        return@withContext AgentReply(partial.ifBlank { "Sorry, that took too long. Please try again." }, "max_tokens", sources.toList())
                     }
                     StopReason.PAUSE_TURN -> history += response.toParam()
                     else -> {
@@ -96,7 +98,7 @@ class ClaudeAgent(
                             response.toParam()
                         }
                         lastActivity = System.currentTimeMillis()
-                        return@withContext AgentReply(textOf(response).ifBlank { "Done." }, stop?.toString() ?: "unknown")
+                        return@withContext AgentReply(textOf(response).ifBlank { "Done." }, stop?.toString() ?: "unknown", sources.toList())
                     }
                 }
             }
@@ -141,12 +143,13 @@ class ClaudeAgent(
     }
 
     /** Runs every tool_use block and returns all results in one user message, as the API expects. */
-    private suspend fun runTools(response: Message, host: InteractionHost): List<ContentBlockParam> =
+    private suspend fun runTools(response: Message, host: InteractionHost, sources: MutableSet<String>): List<ContentBlockParam> =
         response.content().mapNotNull { it.toolUse().orElse(null) }.map { use ->
             @Suppress("UNCHECKED_CAST")
             val input = runCatching { use._input().convert(Map::class.java) as Map<*, *> }.getOrDefault(emptyMap<String, Any>())
             // The host talks to SpeechRecognizer/TTS/UI state: run tools on the main thread.
             val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, host, session) }
+            sources += outcome.sources
             ContentBlockParam.ofToolResult(
                 ToolResultBlockParam.builder()
                     .toolUseId(use.id())
