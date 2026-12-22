@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.map
 
 enum class Secret(val prefKey: String) {
     CLAUDE_API_KEY("claude_api_key"),
-    PICOVOICE_ACCESS_KEY("picovoice_access_key"),
 }
 
 private val Context.secretsDataStore by preferencesDataStore(name = "secrets")
@@ -42,6 +41,12 @@ class SecretStore(private val context: Context) {
         context.secretsDataStore.edit { it.remove(key(secret)) }
     }
 
+    /** Deletes keys for services Nova no longer uses (Picovoice, until 0.7). Safe to call every start. */
+    suspend fun deleteRetired() {
+        val stored = context.secretsDataStore.data.first()
+        if (RETIRED.any { stored[it] != null }) context.secretsDataStore.edit { prefs -> RETIRED.forEach { prefs.remove(it) } }
+    }
+
     private fun key(secret: Secret) = stringPreferencesKey(secret.prefKey)
 
     private fun encrypt(plain: String): String =
@@ -53,5 +58,6 @@ class SecretStore(private val context: Context) {
     private companion object {
         /** Unchanged since M1, so keys saved by earlier builds still decrypt. */
         const val KEY_ALIAS = "nova_secrets_v1"
+        val RETIRED = listOf(stringPreferencesKey("picovoice_access_key"))
     }
 }

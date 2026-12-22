@@ -2,24 +2,42 @@ package com.nova.agent.voice
 
 import android.media.AudioDeviceInfo
 import com.nova.agent.voice.speaker.MicKind
+import com.nova.agent.voice.speaker.OutdatedVoiceprintException
 import com.nova.agent.voice.speaker.UtteranceBuffer
 import com.nova.agent.voice.speaker.VoiceProfileKind
 import com.nova.agent.voice.speaker.VoiceprintFormat
-import com.nova.agent.voice.speaker.redact
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.EOFException
 
 class VoiceprintFormatTest {
 
+    /** Byte for byte what Nova 0.7 and older wrote for a Picovoice Eagle voiceprint. */
+    private fun eaglePrint() = ByteArrayOutputStream().also { bytes ->
+        DataOutputStream(bytes).run {
+            writeInt(0x4E565031)
+            writeUTF("3.0.2")
+            writeInt(4)
+            write(byteArrayOf(1, 2, 3, 4))
+        }
+    }.toByteArray()
+
     @Test
     fun roundTrips() {
-        val print = VoiceprintFormat.Voiceprint("3.0.2", byteArrayOf(1, 2, 3, 4))
+        val print = VoiceprintFormat.Voiceprint("model-a", floatArrayOf(0.6f, -0.8f))
         val back = VoiceprintFormat.decode(VoiceprintFormat.encode(print))
-        assertEquals("3.0.2", back.eagleVersion)
-        assertArrayEquals(print.profile, back.profile)
+        assertEquals("model-a", back.modelId)
+        assertArrayEquals(print.vector, back.vector, 0f)
+    }
+
+    @Test(expected = OutdatedVoiceprintException::class)
+    fun eagleVoiceprintIsRecognisedAsOutdated() {
+        VoiceprintFormat.decode(eaglePrint())
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -27,10 +45,22 @@ class VoiceprintFormatTest {
         VoiceprintFormat.decode(byteArrayOf(0, 0, 0, 0, 0, 0))
     }
 
+    @Test(expected = EOFException::class)
+    fun rejectsATruncatedFile() {
+        val whole = VoiceprintFormat.encode(VoiceprintFormat.Voiceprint("model-a", FloatArray(8) { 1f }))
+        VoiceprintFormat.decode(whole.copyOf(whole.size - 5))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsBrokenNumbers() {
+        VoiceprintFormat.decode(VoiceprintFormat.encode(VoiceprintFormat.Voiceprint("model-a", floatArrayOf(1f, Float.NaN))))
+    }
+
     @Test
-    fun onlySameMajorEagleVersionIsCompatible() {
-        assertTrue(VoiceprintFormat.compatible("3.0.2", "3.1.0"))
-        assertFalse(VoiceprintFormat.compatible("2.0.0", "3.0.2"))
+    fun onlyTheSameModelIsCompatible() {
+        val print = VoiceprintFormat.Voiceprint("model-a", floatArrayOf(1f))
+        assertTrue(VoiceprintFormat.compatible(print, "model-a"))
+        assertFalse(VoiceprintFormat.compatible(print, "model-b"))
     }
 
     @Test
@@ -54,11 +84,5 @@ class VoiceprintFormatTest {
         b.append(shortArrayOf(1, 2, 3))
         b.append(shortArrayOf(4, 5, 6, 7))
         assertArrayEquals(shortArrayOf(1, 2, 3, 4, 5), b.toArray())
-    }
-
-    @Test
-    fun accessKeyIsRedactedFromErrorMessages() {
-        assertEquals("AccessKey '[AccessKey]' is invalid", redact("AccessKey 'abc123' is invalid", "abc123"))
-        assertEquals("", redact(null, "abc123"))
     }
 }

@@ -63,12 +63,12 @@ import com.nova.agent.tools.SetTimerTool
 import com.nova.agent.tools.StartNavigationTool
 import com.nova.agent.tools.ToolRegistry
 import com.nova.agent.tools.UseAppTool
-import com.nova.agent.voice.speaker.EagleEngine
-import com.nova.agent.voice.speaker.EagleSpeakerVerifier
+import com.nova.agent.voice.speaker.SpeakerModel
 import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
 import com.nova.agent.voice.speaker.VoiceMic
 import com.nova.agent.voice.speaker.VoiceProfileStore
+import com.nova.agent.voice.speaker.VoiceprintVerifier
 import com.nova.agent.voice.stt.AndroidSpeechToText
 import com.nova.agent.voice.tts.AndroidVoice
 import com.nova.agent.voice.tts.NovaVoice
@@ -88,7 +88,7 @@ import java.time.ZoneId
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
- * Later milestones plug in here: Eagle verifier (M2), Whisper STT and its model store (M3),
+ * Later milestones plug in here: the voice check (M2), Whisper STT and its model store (M3),
  * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6),
  * routine triggers (M7).
  */
@@ -184,8 +184,8 @@ class AppGraph(context: Context) {
     val agent = ClaudeAgent(claude, tools, executor, log)
 
     val voiceprints = VoiceProfileStore(app)
-    private val eagle = EagleEngine(app, secrets, log)
-    val verifier = EagleSpeakerVerifier(eagle, voiceprints, settings, log)
+    private val speakerModel = SpeakerModel(app, log)
+    val verifier = VoiceprintVerifier(speakerModel, voiceprints, settings, log)
 
     val whisperModels = WhisperModelStore(app, scope, log)
     val whisperStt = WhisperSpeechToText(whisperModels, log)
@@ -194,7 +194,6 @@ class AppGraph(context: Context) {
         context = app,
         scope = scope,
         settings = settings,
-        secrets = secrets,
         audioModes = audioModes,
         micRouter = micRouter,
         focus = audioFocus,
@@ -313,7 +312,7 @@ class AppGraph(context: Context) {
     private val voiceMic = VoiceMic(app, micRouter, audioModes, log)
     val voiceCheck = VoiceCheck(
         store = voiceprints,
-        enrollment = VoiceEnrollment(app, secrets, voiceprints, voiceMic, micRouter, audioFocus, log),
+        enrollment = VoiceEnrollment(speakerModel, voiceprints, voiceMic, micRouter, audioFocus, log),
         voiceMic = voiceMic,
         verifier = verifier,
         pipeline = pipeline,
@@ -324,6 +323,7 @@ class AppGraph(context: Context) {
     init {
         // Nova was killed mid-task: don't leave accessibility on.
         scope.launch { accessibility.turnOffIfIdle() }
+        scope.launch { runCatching { secrets.deleteRetired() } }
         // App start, then every routine change (save, edit, delete): re-arm. The first value is the
         // loaded list, which also re-arms after a force-stop cleared the alarm.
         scope.launch {

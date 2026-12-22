@@ -3,8 +3,8 @@ package com.nova.agent.voice.speaker
 /**
  * The result of checking one piece of audio against the owner's voiceprints.
  *
- * [confidence] is what ActionPolicy sees. [score] is the raw Eagle score when Eagle heard enough
- * voice to judge, else null. Unscored checks never reject (no evidence of another voice), but an
+ * [confidence] is what ActionPolicy sees. [score] is the 0–1 voice score when there was enough
+ * speech to judge, else null. Unscored checks never reject (no evidence of another voice), but an
  * active voice check gives them confidence 0, so they are limited to SAFE actions.
  */
 data class SpeakerCheck(
@@ -40,8 +40,8 @@ data class SpeakerCheck(
     }
 
     /**
-     * Voiceprints are mostly enrolled in a normal voice, so Eagle often rejects the owner's own
-     * whisper. Dropping it silently would make whisper mode useless; instead a rejected whisper
+     * Voiceprints are mostly enrolled in a normal voice, so the check often rejects the owner's
+     * own whisper. Dropping it silently would make whisper mode useless; instead a rejected whisper
      * is let through with confidence 0, which ActionPolicy limits to SAFE actions. It keeps its
      * score, so as a later check it still pulls the conversation's trust down to 0 (an unscored
      * check would be ignored and let a stranger's whisper inherit the owner's trust).
@@ -69,10 +69,13 @@ enum class SpeechSegment {
     UTTERANCE,
 }
 
-/** Speaker verification seam: Picovoice Eagle since M2. */
+/** Speaker verification seam: on-device voice embeddings ([VoiceprintVerifier]). */
 interface SpeakerVerifier {
     /** True when the owner has enrolled voiceprints and voice check is switched on. */
     val isActive: Boolean
+
+    /** Loads whatever a check needs, so the first wake word doesn't wait for it. */
+    suspend fun warmUp() = Unit
 
     suspend fun verify(audio: ShortArray, sampleRate: Int, mic: MicKind, segment: SpeechSegment): SpeakerCheck
 }

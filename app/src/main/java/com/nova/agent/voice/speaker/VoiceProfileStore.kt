@@ -11,35 +11,41 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
-/** Plaintext layout of a stored voiceprint: magic, Eagle version that made it, profile bytes. */
-object VoiceprintFormat {
-    private const val MAGIC = 0x4E565031 // "NVP1"
+/** A voiceprint Nova can't use any more, e.g. one recorded with Picovoice Eagle. */
+class OutdatedVoiceprintException(message: String) : IllegalArgumentException(message)
 
-    data class Voiceprint(val eagleVersion: String, val profile: ByteArray)
+/** Plaintext layout of a stored voiceprint: magic, id of the model that made it, the embedding. */
+object VoiceprintFormat {
+    /** "NVP1": a Picovoice Eagle profile (Nova 0.7 and older). It means nothing to another model. */
+    private const val EAGLE_MAGIC = 0x4E565031
+    private const val MAGIC = 0x4E565032 // "NVP2"
+
+    class Voiceprint(val modelId: String, val vector: FloatArray)
 
     fun encode(print: Voiceprint): ByteArray = ByteArrayOutputStream().use { bytes ->
         DataOutputStream(bytes).use { out ->
             out.writeInt(MAGIC)
-            out.writeUTF(print.eagleVersion)
-            out.writeInt(print.profile.size)
-            out.write(print.profile)
+            out.writeUTF(print.modelId)
+            out.writeInt(print.vector.size)
+            print.vector.forEach(out::writeFloat)
         }
         bytes.toByteArray()
     }
 
     fun decode(data: ByteArray): Voiceprint = DataInputStream(data.inputStream()).use { input ->
-        require(input.readInt() == MAGIC) { "not a Nova voiceprint" }
-        val version = input.readUTF()
+        val magic = input.readInt()
+        if (magic == EAGLE_MAGIC) throw OutdatedVoiceprintException("recorded with the old voice check")
+        require(magic == MAGIC) { "not a Nova voiceprint" }
+        val model = input.readUTF()
         val size = input.readInt()
-        require(size in 1..MAX_PROFILE_BYTES) { "bad profile size $size" }
-        Voiceprint(version, ByteArray(size).also { input.readFully(it) })
+        require(size in 1..MAX_DIM) { "bad voiceprint size $size" }
+        Voiceprint(model, FloatArray(size) { input.readFloat().also { x -> require(x.isFinite()) { "damaged voiceprint" } } })
     }
 
-    /** Profiles from another major Eagle version can't be compared; the user re-enrolls. */
-    fun compatible(storedVersion: String, runningVersion: String): Boolean =
-        storedVersion.substringBefore('.') == runningVersion.substringBefore('.')
+    /** Embeddings from different models can't be compared; the user re-enrolls. */
+    fun compatible(print: Voiceprint, runningModelId: String): Boolean = print.modelId == runningModelId
 
-    private const val MAX_PROFILE_BYTES = 1 shl 20
+    private const val MAX_DIM = 4096
 }
 
 /**
@@ -57,7 +63,7 @@ class VoiceProfileStore(context: Context) {
 
     sealed class Loaded {
         data class Ok(val kind: VoiceProfileKind, val print: VoiceprintFormat.Voiceprint) : Loaded()
-        /** Present but unusable (Keystore key invalidated, corrupt file): needs re-enrolling. */
+        /** Present but unusable (Eagle voiceprint, Keystore key invalidated, corrupt file): needs re-enrolling. */
         data class Unreadable(val kind: VoiceProfileKind, val reason: String) : Loaded()
     }
 
@@ -66,6 +72,8 @@ class VoiceProfileStore(context: Context) {
         if (!file.exists()) return@withContext null
         try {
             Loaded.Ok(kind, VoiceprintFormat.decode(cipher.decrypt(file.readBytes())))
+        } catch (e: OutdatedVoiceprintException) {
+            Loaded.Unreadable(kind, e.message.orEmpty())
         } catch (e: Exception) {
             Loaded.Unreadable(kind, e.javaClass.simpleName)
         }

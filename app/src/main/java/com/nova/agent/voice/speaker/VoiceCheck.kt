@@ -15,7 +15,7 @@ class VoiceCheck(
     private val store: VoiceProfileStore,
     private val enrollment: VoiceEnrollment,
     private val voiceMic: VoiceMic,
-    private val verifier: EagleSpeakerVerifier,
+    private val verifier: VoiceprintVerifier,
     private val pipeline: NovaPipeline,
     private val audioModes: AudioModeManager,
     private val focus: AudioFocusController,
@@ -27,8 +27,9 @@ class VoiceCheck(
 
     suspend fun delete(kind: VoiceProfileKind) = store.delete(kind)
 
-    /** Unreadable or from an older Eagle: the screen offers to re-enroll. */
-    suspend fun needsReenroll(kind: VoiceProfileKind): Boolean = verifier.needsReenroll(kind)
+    /** Unreadable, or made by Eagle or another model version: the screen offers to re-enroll. */
+    suspend fun needsReenroll(kinds: Set<VoiceProfileKind>): Set<VoiceProfileKind> =
+        kinds.filter { verifier.needsReenroll(it) }.toSet()
 
     /** The mic Nova would use right now: earphones in Earphone mode when a headset mic exists. */
     fun currentMic(): MicKind {
@@ -57,9 +58,9 @@ class VoiceCheck(
             focus.release()
         }
         val audio = buffer.toArray()
-        val scores = verifier.inspect(audio, mic)
-            ?: return@withMicPaused TestOutcome.Failed("Couldn't score that. Is a ${mic.label} voiceprint enrolled, and is the AccessKey valid?")
-        TestOutcome.Done(mic, scores, verifier.check(audio, SAMPLE_RATE, mic, SpeechSegment.UTTERANCE))
+        val (check, scores) = verifier.inspect(audio, mic)
+            ?: return@withMicPaused TestOutcome.Failed("Couldn't score that. Re-enroll your ${mic.label} voiceprints, then try again.")
+        TestOutcome.Done(mic, scores, check)
     } ?: TestOutcome.Failed(BUSY.message)
 
     private companion object {

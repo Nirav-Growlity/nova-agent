@@ -8,7 +8,7 @@ import kotlin.math.sqrt
  * PCM16 so they run in unit tests.
  */
 object AudioFeatures {
-    /** 32 ms at 16 kHz: Porcupine's frame length, so live frames and recorded clips line up. */
+    /** 32 ms at 16 kHz: the wake word's frame length, so live frames and recorded clips line up. */
     const val FRAME = 512
 
     /** Level reported for digital silence instead of -infinity. */

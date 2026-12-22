@@ -5,7 +5,7 @@ import com.nova.agent.voice.speaker.SpeakerCheck
 
 /**
  * How sure Nova is about who is talking, for the whole conversation (command, follow-ups,
- * answers). Once Eagle has scored the speaker, each later check can only lower it (see
+ * answers). Once the voice check has scored the speaker, each later check can only lower it (see
  * [SpeakerCheck.refinedBy]), and ActionPolicy reads the current value at the moment it decides.
  */
 class SpeakerTrust(initial: SpeakerCheck) {
@@ -13,7 +13,7 @@ class SpeakerTrust(initial: SpeakerCheck) {
         private set
 
     /**
-     * Eagle scored and accepted something the user said after the trigger (command, follow-up or
+     * The voice check scored and accepted something the user said after the trigger (command, follow-up or
      * answer). Without that (Direct recognizer mode), only the wake word was checked, and
      * ActionPolicy asks for an unlocked phone before SENSITIVE actions. A checked follow-up or
      * answer counts too, even if the command itself wasn't: the owner is evidently there.
@@ -44,7 +44,7 @@ class SpeakerTrust(initial: SpeakerCheck) {
 
     /**
      * Whether a spoken "yes" may confirm a SENSITIVE action. An unscored "yes" (usually too short
-     * for Eagle) falls back to the conversation's trust, which ActionPolicy already accepted for
+     * for the voice check) falls back to the conversation's trust, which ActionPolicy already accepted for
      * this action. A scored one must meet the same bar ActionPolicy uses.
      */
     fun acceptsSpokenYes(answer: SpeakerCheck?): Boolean {

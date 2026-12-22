@@ -19,5 +19,5 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Picovoice Porcupine: JNI calls back into these classes by name.
--keep class ai.picovoice.** { *; }
+# sherpa-onnx: JNI reads these config classes' fields by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

@@ -16,7 +16,7 @@ import com.nova.agent.core.quietly
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Nova's own microphone stream (16 kHz mono PCM16, the format Porcupine and Eagle need).
+ * Nova's own microphone stream (16 kHz mono PCM16, the format the wake word and voice check need).
  * Frames are delivered on a dedicated thread. Only one capture runs at a time; the pipeline
  * stops it before SpeechRecognizer opens the mic (unless SHARED recognizer audio is on).
  */
@@ -57,7 +57,7 @@ class AudioCapture(
         ).joinToString("+").ifEmpty { "none" }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO is checked before the service starts listening.
-    fun start(config: Config, listener: FrameListener) {
+    fun start(config: Config, onDied: () -> Unit = {}, listener: FrameListener) {
         stop()
         val minBuffer = AudioRecord.getMinBufferSize(config.sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val bufferBytes = maxOf(minBuffer, config.frameLength * 2 * 8)
@@ -95,7 +95,11 @@ class AudioCapture(
                 var read = 0
                 while (read < frame.size && alive.get()) {
                     val n = rec.read(frame, read, frame.size - read)
-                    if (n < 0) { alive.set(false); break }
+                    if (n < 0) {
+                        // False if stop() got here first: that is a normal end, not a dead mic.
+                        if (alive.getAndSet(false)) { log.error("Mic stopped (error $n)"); onDied() }
+                        break
+                    }
                     read += n
                 }
                 if (alive.get() && read == frame.size) listener.onFrame(frame.copyOf())

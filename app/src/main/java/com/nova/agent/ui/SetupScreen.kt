@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import com.nova.agent.core.AppGraph
 import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.NovaNotifications
 import com.nova.agent.service.VoiceService
+import com.nova.agent.voice.speaker.VoiceProfileKind
 
 /** Runtime permissions, special access, and the OnePlus / OxygenOS battery steps. */
 @Composable
@@ -62,6 +64,8 @@ fun SetupScreen(graph: AppGraph) {
     val nm = context.getSystemService(NotificationManager::class.java)
     val power = context.getSystemService(PowerManager::class.java)
     val enrolled by graph.voiceCheck.enrolled.collectAsState()
+    var stale by remember { mutableStateOf(emptySet<VoiceProfileKind>()) }
+    LaunchedEffect(enrolled) { stale = graph.voiceCheck.needsReenroll(enrolled) }
     val handler = remember(refresh) { voiceCommandHandler(context) }
     val notifAccess = remember(refresh) { graph.phoneNotifications.isGranted() }
     val a11yConnected by NovaAccessibilityService.instance.collectAsState()
@@ -88,7 +92,7 @@ fun SetupScreen(graph: AppGraph) {
         nm.canUseFullScreenIntent(),
         Settings.canDrawOverlays(context),
         power.isIgnoringBatteryOptimizations(context.packageName),
-        enrolled.isNotEmpty(),
+        enrolled.isNotEmpty() && stale.isEmpty(),
         handler == context.packageName,
         notifAccess,
         a11yOn || a11yAuto,
@@ -145,12 +149,13 @@ fun SetupScreen(graph: AppGraph) {
             }, tone = Tone.Ghost, icon = NovaIcons.Arrow)
         }
 
-        Step(4, "Keys", NovaIcons.Key, null) {
-            Hint("Paste your Claude API key and Picovoice AccessKey on the Settings tab, then tap Start listening.")
+        Step(4, "Claude key", NovaIcons.Key, null) {
+            Hint("Paste your Claude API key on the Settings tab, then tap Start listening. The wake word and voice check need no key.")
         }
 
-        Step(5, "Your voice", NovaIcons.Voice, enrolled.isNotEmpty()) {
-            CheckRow("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty())
+        Step(5, "Your voice", NovaIcons.Voice, enrolled.isNotEmpty() && stale.isEmpty()) {
+            CheckRow("Voiceprints enrolled: ${enrolled.size} of 4", enrolled.isNotEmpty() && stale.isEmpty(),
+                if (stale.isEmpty()) null else "${stale.size} recorded with the old voice check. Re-enroll on the Voice tab.")
             Hint("On the Voice tab, record your voice on the phone mic and on your earphones, in your normal voice and in a whisper. After that Nova ignores other voices.")
         }
 

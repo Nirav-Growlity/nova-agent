@@ -29,7 +29,7 @@ import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.ModeOverride
 import com.nova.agent.settings.NovaSettings
 import com.nova.agent.settings.RecognizerAudio
-import com.nova.agent.voice.wake.PorcupineWakeWord
+import com.nova.agent.voice.wake.HeyNovaWakeWord
 import kotlinx.coroutines.launch
 
 @Composable
@@ -61,10 +61,9 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
 
     ScreenColumn(title = "Settings") {
         Panel(Modifier.enter(1)) {
-            PanelTitle("Keys", NovaIcons.Key)
+            PanelTitle("Key", NovaIcons.Key)
             SecretField(graph, Secret.CLAUDE_API_KEY, "Claude API key")
-            SecretField(graph, Secret.PICOVOICE_ACCESS_KEY, "Picovoice AccessKey")
-            Hint("Keys are encrypted with a key held in the Android Keystore and never leave this phone except to call their own service.", Nova.textFaint)
+            Hint("Encrypted with a key held in the Android Keystore. It never leaves this phone except to call Claude. The wake word and voice check run on this phone and need no key.", Nova.textFaint)
         }
 
         Panel(Modifier.enter(2)) {
@@ -139,11 +138,11 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
 
         Panel(Modifier.enter(7)) {
             PanelTitle("Tests", NovaIcons.Flask)
-            Text("Wake word: ${PorcupineWakeWord.describeKeyword(context)}", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
+            Text("Wake word: \"${HeyNovaWakeWord.PHRASE}\"", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
             Text("Status: $wake", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaButton("Test Claude", { testResult = "Calling Claude…"; scope.launch { testResult = graph.agent.ping() } }, tone = Tone.Tonal, icon = NovaIcons.Spark)
-                NovaButton("Test voice", { scope.launch { graph.tts.speak("Hi, I'm Nova. This is how I sound.") } }, tone = Tone.Tonal, icon = NovaIcons.Voice)
+                NovaButton("Test voice", { scope.launch { graph.tts.speak("Hi there. This is how I sound.") } }, tone = Tone.Tonal, icon = NovaIcons.Voice)
                 NovaButton("Test mic", { graph.pipeline.pushToTalk() }, tone = Tone.Tonal, icon = NovaIcons.Mic)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

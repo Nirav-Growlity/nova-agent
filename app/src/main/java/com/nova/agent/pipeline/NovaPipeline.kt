@@ -11,6 +11,7 @@ import com.nova.agent.audio.AudioCapture
 import com.nova.agent.audio.AudioFocusController
 import com.nova.agent.audio.AudioMode
 import com.nova.agent.audio.AudioModeManager
+import com.nova.agent.audio.AudioRouteState
 import com.nova.agent.audio.Earcon
 import com.nova.agent.audio.MicRouter
 import com.nova.agent.context.ContactsSource
@@ -31,8 +32,6 @@ import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.exec.InteractionHost
 import com.nova.agent.policy.PolicyContext
-import com.nova.agent.security.Secret
-import com.nova.agent.security.SecretStore
 import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.settings.SettingsRepository
@@ -49,7 +48,8 @@ import com.nova.agent.voice.stt.SttRequest
 import com.nova.agent.voice.stt.SttResult
 import com.nova.agent.voice.tts.TtsSpeaker
 import com.nova.agent.voice.wake.AudioRingBuffer
-import com.nova.agent.voice.wake.PorcupineWakeWord
+import com.nova.agent.voice.wake.HeldAudio
+import com.nova.agent.voice.wake.HeyNovaWakeWord
 import com.nova.agent.voice.wake.WakeWordEngine
 import com.nova.agent.voice.whisper.AudioFeatures
 import com.nova.agent.voice.whisper.ClipRecorder
@@ -85,7 +85,7 @@ import java.util.Locale
 /**
  * The single place that drives an interaction from trigger to reply, for every channel.
  *
- * Mic handoff (the delicate part): Porcupine reads from Nova's AudioRecord. When the wake word
+ * Mic handoff (the delicate part): the wake word reads from Nova's AudioRecord. When the wake word
  * fires, that record is stopped and released *before* SpeechRecognizer starts, because two
  * capture clients on the same mic either fail or get silence. After the interaction the record
  * is re-opened. In SHARED recognizer mode the record keeps running and its frames are piped
@@ -101,13 +101,12 @@ import java.util.Locale
  * Whisper mode (M3): the wake phrase (and in SHARED mode the command) is checked for whispering.
  * A whispered request is recorded by Nova itself until the user stops (record-first), transcribed
  * by on-device Whisper, answered quietly, and limited to SAFE actions unless the voice is
- * confirmed. For a few minutes afterwards ([WhisperSession]) Porcupine listens more sensitively.
+ * confirmed. For a few minutes afterwards ([WhisperSession]) the wake word is more sensitive.
  */
 class NovaPipeline(
     private val context: Context,
     private val scope: CoroutineScope,
     private val settings: SettingsRepository,
-    private val secrets: SecretStore,
     private val audioModes: AudioModeManager,
     private val micRouter: MicRouter,
     private val focus: AudioFocusController,
@@ -166,7 +165,10 @@ class NovaPipeline(
     /** Room level from the wake word's pre-roll, used once to seed the next recording's endpointer. */
     private var backgroundDb: Double? = null
 
-    private enum class FrameSink { WAKE, SHARED_STT, RECORD, NONE }
+    /** Audio after the wake word, while the voice is checked: the user may already be talking. */
+    private val held = HeldAudio()
+
+    private enum class FrameSink { WAKE, HOLD, SHARED_STT, RECORD, NONE }
     @Volatile private var frameSink = FrameSink.NONE
 
     init {
@@ -194,6 +196,7 @@ class NovaPipeline(
     /** Called by VoiceService once it is in the foreground with the microphone type. */
     suspend fun enableWakeWord() {
         wakeWanted = true
+        scope.launch { verifier.warmUp() }
         if (!_state.value.isBusy) interaction.withLock { resumeIdle() }
     }
 
@@ -212,19 +215,26 @@ class NovaPipeline(
     /** Back to IDLE_LISTENING (or STOPPED). Caller holds [interaction]. */
     private suspend fun resumeIdle() {
         _partial.value = ""
-        // Old speech in the pre-roll would be scored with the next wake word.
+        // Old speech would be scored with the next wake word.
+        stopCapture()
         preRoll.clear()
+        engine?.reset()
         if (!wakeWanted) {
             micRouter.releaseHeadsetLink()
             _state.value = PipelineState.STOPPED
             return
         }
-        val route = audioModes.state.value
-        val wake = ensureEngine(route.mode) ?: run {
-            micRouter.releaseHeadsetLink()
-            _state.value = PipelineState.STOPPED
-            return
-        }
+        var route: AudioRouteState
+        var wake: WakeWordEngine
+        do {
+            route = audioModes.state.value
+            wake = ensureEngine(route.mode) ?: run {
+                micRouter.releaseHeadsetLink()
+                _state.value = PipelineState.STOPPED
+                return
+            }
+            // Loading takes a moment; settings or a headset may have changed meanwhile.
+        } while (audioModes.state.value != route || sensitivity(route.mode) != engineSensitivity)
         // Earphone mode keeps the Bluetooth voice link up only if the user chose the headset mic
         // for the wake word; otherwise music stays in A2DP quality until a command starts.
         val preferred = if (route.mode == AudioMode.EARPHONE && settings.current.earphoneWakeMic == EarphoneWakeMic.HEADSET) {
@@ -240,7 +250,8 @@ class NovaPipeline(
             captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
             capture.start(
                 AudioCapture.Config(wake.sampleRate, wake.frameLength, preferred, useEffects = route.mode == AudioMode.PHONE),
-                ::onFrame,
+                onDied = { scope.launch { reviveWakeCapture() } },
+                listener = ::onFrame,
             )
             _wakeStatus.value = "Say \"${wake.keywordPhrase}\" (${route.mode.label} mode, sensitivity ${"%.2f".format(sensitivity(route.mode))})"
             log.add(NovaEvent.AudioRoute(capture.routedDeviceName, micRouter.describeOutput(route), "wake word, effects ${capture.effectsDescription}"))
@@ -253,24 +264,35 @@ class NovaPipeline(
         }
     }
 
+    /** The mic died while waiting for "Hey Nova" (e.g. Android's audio service restarted): open it again. */
+    private suspend fun reviveWakeCapture() {
+        for (wait in MIC_RETRY_MS) {
+            delay(wait)
+            if (!wakeWanted || capture.isRunning || _state.value.isBusy) return
+            // Busy with a request: that ends in resumeIdle, which opens the mic anyway.
+            if (!interaction.tryLock()) return
+            try { resumeIdle() } finally { interaction.unlock() }
+            if (capture.isRunning) { log.info("Mic is back"); return }
+        }
+        log.error("Mic didn't come back; turn listening off and on")
+    }
+
     private suspend fun ensureEngine(mode: AudioMode): WakeWordEngine? {
         val wanted = sensitivity(mode)
         engine?.let { if (engineSensitivity == wanted) return it }
         stopCapture()
         engine?.release(); engine = null
-        val key = secrets.get(Secret.PICOVOICE_ACCESS_KEY)
-        if (key == null) {
-            _wakeStatus.value = "Add your Picovoice AccessKey in Settings to use the wake word"
-            return null
-        }
         return try {
-            PorcupineWakeWord.create(context, key, wanted).also {
+            withContext(Dispatchers.Default) {
+                HeyNovaWakeWord.create(context, wanted) { log.info("Wake word: ${it.describe()}") }
+            }.also {
                 engine = it; engineSensitivity = wanted
-                log.info("Porcupine ready: ${PorcupineWakeWord.describeKeyword(context)}, sensitivity $wanted")
+                log.info("Wake word ready: \"${it.keywordPhrase}\", sensitivity ${"%.2f".format(wanted)}")
             }
         } catch (e: Exception) {
-            _wakeStatus.value = "Porcupine error: ${e.message}"
-            log.error("Porcupine init failed: ${e.message}")
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            _wakeStatus.value = "Wake word error: ${e.message}"
+            log.error("Wake word failed to load: ${e.message}")
             null
         }
     }
@@ -286,17 +308,32 @@ class NovaPipeline(
             FrameSink.WAKE -> {
                 preRoll.write(frame)
                 if (engine?.process(frame) == true) {
-                    frameSink = FrameSink.NONE
+                    held.clear()
+                    frameSink = FrameSink.HOLD
                     scope.launch { onWakeWord() }
                 }
             }
+            // Locked against [listenFrom], so no frame overtakes the held ones or gets lost.
+            FrameSink.HOLD -> synchronized(held) { if (frameSink == FrameSink.HOLD) held.add(frame) else deliver(frame) }
+            else -> deliver(frame)
+        }
+    }
+
+    private fun deliver(frame: ShortArray) {
+        when (frameSink) {
             FrameSink.SHARED_STT -> {
                 sharedPipe?.offer(frame)
                 utterance?.append(frame)
             }
             FrameSink.RECORD -> recorder?.offer(frame)
-            FrameSink.NONE -> Unit
+            else -> Unit
         }
+    }
+
+    /** Sends the mic to [sink], starting with what the user said since the wake word. */
+    private fun listenFrom(sink: FrameSink) = synchronized(held) {
+        frameSink = sink
+        held.drain().forEach(::deliver)
     }
 
     /** Which mic the running capture really uses. */
@@ -305,6 +342,7 @@ class NovaPipeline(
     private fun stopCapture() {
         frameSink = FrameSink.NONE
         capture.stop()
+        held.clear()
     }
 
     // ---------------------------------------------------------------- triggers
@@ -319,7 +357,7 @@ class NovaPipeline(
         // Grab the audio and its mic now, before the capture is stopped or reused.
         val wakeAudio = preRoll.snapshot()
         val wakeMic = currentMic()
-        log.info("Wake word detected")
+        log.info("Wake word detected (score ${"%.2f".format(engine?.lastScore ?: 0f)})")
         // The phrase is the last second or so of the pre-roll; the rest gives the background level.
         val verdict = classify(wakeAudio.copyOfRange(maxOf(0, wakeAudio.size - WAKE_CLASSIFY_SAMPLES), wakeAudio.size), "wake word")
         val wakeWhispered = verdict?.isWhisper == true
@@ -332,13 +370,13 @@ class NovaPipeline(
             val raw = verifier.verify(wakeAudio, 16_000, wakeMic, SpeechSegment.WAKE_WORD)
             val whispered = wakeWhispered || raw.whisperProfile
             // A rejected whispered wake phrase starts unscored (SAFE only) rather than at a score of
-            // 0, so a longer whispered command that Eagle does recognise can still establish trust.
+            // 0, so a longer whispered command that does match can still establish trust.
             val check = if (whispered && !raw.accepted) SpeakerCheck.unverified("wake word; whisper not matched") else raw
             if (!check.accepted) {
                 log.info("Wake word from another voice: dropped silently")
                 return@runExclusive
             }
-            voiceRequest(InputChannel.VOICE_WAKE_WORD, check, whispered)
+            voiceRequest(InputChannel.VOICE_WAKE_WORD, check, whispered, wakeAudio)
         }
     }
 
@@ -359,7 +397,7 @@ class NovaPipeline(
     /**
      * The assistant gesture (long-press home or power, corner swipe), while Nova is the default
      * assistant. Trusted like the earbud button, never like push-to-talk: anyone holding the
-     * phone can make it, so the command is scored by Eagle and unverified until it is. It isn't a
+     * phone can make it, so the command's voice is checked and it is unverified until then. It isn't a
      * silent trigger, so it listens with the recognizer and normal earcons (WhisperRouting).
      */
     fun assistantGesture() {
@@ -373,7 +411,7 @@ class NovaPipeline(
     /**
      * Earbud / headset button long-press (VoiceTriggerActivity). Any app can send that intent, and
      * an unlocked phone doesn't prove a finger is on the earbud, so this is trusted like the wake
-     * word, never like push-to-talk: the recorded command is scored by Eagle, and until it is the
+     * word, never like push-to-talk: the recorded command's voice is checked, and until it is the
      * request is unverified (or assumed, when voice check isn't set up).
      */
     fun mediaButton() {
@@ -513,7 +551,7 @@ class NovaPipeline(
             // SHARED recognizer audio or record-first after a wake word: keep the mic open so the
             // first word isn't lost to a mic restart. Everything else releases the mic now.
             val keepMicOpen = heldForWake && capture.isRunning && (keepMic || settings.current.recognizerAudio == RecognizerAudio.SHARED)
-            if (keepMicOpen) frameSink = FrameSink.NONE else stopCapture()
+            if (!keepMicOpen) stopCapture() // else the sink stays on HOLD
             coroutineScope {
                 val job = launch { block() }
                 currentJob = job
@@ -537,12 +575,18 @@ class NovaPipeline(
 
     // ---------------------------------------------------------------- voice
 
-    /** [whispered]: the trigger itself (the wake phrase) was whispered. */
-    private suspend fun voiceRequest(channel: InputChannel, base: SpeakerCheck, whispered: Boolean) {
+    /** [whispered]: the trigger itself (the wake phrase) was whispered. [wakeAudio]: that phrase and what came before it. */
+    private suspend fun voiceRequest(channel: InputChannel, base: SpeakerCheck, whispered: Boolean, wakeAudio: ShortArray? = null) {
         val trust = SpeakerTrust(base)
+        scope.launch { verifier.warmUp() } // load while the user is still talking
         if (whispered) enterWhisper(trust)
         val quiet = quietEarcons(channel)
-        earcon.listening(micRouter.isHeadsetLinked, quiet)
+        if (wakeAudio != null && held.stillTalking(wakeAudio)) {
+            log.info("Still talking after the wake word: no beep")
+        } else {
+            earcon.listening(micRouter.isHeadsetLinked, quiet)
+            held.clear() // only a pause and Nova's own beep
+        }
         val heard = listen(channel, NO_SPEECH_MS, PipelineState.TRANSCRIBING)
         if (heard == null) {
             earcon.giveUp(micRouter.isHeadsetLinked, quiet)
@@ -562,7 +606,7 @@ class NovaPipeline(
     private data class Heard(val hypotheses: List<Hypothesis>, val speaker: SpeakerCheck?, val whispered: Boolean = false)
 
     /**
-     * Folds a listen result into the conversation. A whispered utterance that Eagle rejects is
+     * Folds a listen result into the conversation. A whispered utterance whose voice doesn't match is
      * kept as unverified rather than dropped (see [SpeakerCheck.forWhisper]). Returns false if
      * it was someone else.
      */
@@ -592,7 +636,7 @@ class NovaPipeline(
 
     /**
      * Whisper state over (timeout or detection switched off): normal sensitivity, free the model.
-     * NonCancellable: stopping halfway (Porcupine released, not re-created) would leave Nova deaf.
+     * NonCancellable: stopping halfway (wake word released, not re-created) would leave Nova deaf.
      */
     private suspend fun endWhisperState() = withContext(NonCancellable) {
         whisperSession.end()
@@ -634,7 +678,7 @@ class NovaPipeline(
 
     /**
      * Record-first: Nova's own capture runs until the [Endpointer] hears the user stop, then the
-     * clip is checked for whispering, verified by Eagle (raw audio) and transcribed by Whisper
+     * clip is checked for whispering, voice-checked (raw audio) and transcribed by Whisper
      * (gain-adjusted copy). No partial transcripts in this mode.
      */
     private suspend fun listenRecorded(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? {
@@ -648,11 +692,11 @@ class NovaPipeline(
         val rec = ClipRecorder(Endpointer(noSpeechTimeoutMs = timeoutMs, initialFloorDb = backgroundDb))
         backgroundDb = null
         recorder = rec
-        frameSink = FrameSink.RECORD
+        listenFrom(FrameSink.RECORD)
         try {
             if (!capture.isRunning) {
                 captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
-                capture.start(AudioCapture.Config(16_000, AudioFeatures.FRAME, preferred, useEffects = route.mode == AudioMode.PHONE), ::onFrame)
+                capture.start(AudioCapture.Config(16_000, AudioFeatures.FRAME, preferred, useEffects = route.mode == AudioMode.PHONE), listener = ::onFrame)
             }
         } catch (e: Exception) {
             frameSink = FrameSink.NONE
@@ -711,10 +755,10 @@ class NovaPipeline(
         if (shared) {
             pipe = SharedAudioPipe().also { sharedPipe = it }
             audio = UtteranceBuffer(MAX_UTTERANCE_SAMPLES).also { utterance = it }
-            frameSink = FrameSink.SHARED_STT
+            listenFrom(FrameSink.SHARED_STT)
             if (!capture.isRunning) {
                 captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
-                capture.start(AudioCapture.Config(16_000, 512, preferred, useEffects = route.mode == AudioMode.PHONE), ::onFrame)
+                capture.start(AudioCapture.Config(16_000, 512, preferred, useEffects = route.mode == AudioMode.PHONE), listener = ::onFrame)
             }
         } else {
             stopCapture() // hand the mic to SpeechRecognizer
@@ -987,6 +1031,7 @@ class NovaPipeline(
         /** 20 s at 16 kHz: longer than the recognizer's max utterance. */
         private const val MAX_UTTERANCE_SAMPLES = 16_000 * 20
         /** 2 s of pre-roll: the wake phrase plus a little background before it. */
+        private val MIC_RETRY_MS = longArrayOf(1_000, 3_000, 10_000, 30_000)
         private const val WAKE_CLASSIFY_SAMPLES = 16_000 * 2
         /** Endpointer cap (12 s of speech) plus slack; the recorder normally ends well before. */
         private const val MAX_RECORD_MS = 14_000L

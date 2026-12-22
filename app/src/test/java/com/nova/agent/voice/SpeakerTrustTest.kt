@@ -10,7 +10,7 @@ import org.junit.Test
 
 class SpeakerTrustTest {
     private fun scored(score: Float, confidence: Float = score, accepted: Boolean = true, whisper: Boolean = false) =
-        SpeakerCheck(confidence, accepted, "eagle", score, whisper)
+        SpeakerCheck(confidence, accepted, "voice check", score, whisper)
 
     private val unscored = SpeakerCheck.unverified("short")
 

@@ -96,19 +96,19 @@ class WhisperRoutingTest {
 
     @Test
     fun rejectedWhisperIsKeptButUnverified() {
-        val rejected = SpeakerCheck(0.1f, accepted = false, engine = "eagle", score = 0.1f)
+        val rejected = SpeakerCheck(0.1f, accepted = false, engine = "voice check", score = 0.1f)
         val kept = rejected.forWhisper()
         assertTrue(kept.accepted)
         assertEquals(0f, kept.confidence, 0f)
         assertTrue(kept.scored)
-        val accepted = SpeakerCheck(0.9f, accepted = true, engine = "eagle", score = 0.9f)
+        val accepted = SpeakerCheck(0.9f, accepted = true, engine = "voice check", score = 0.9f)
         assertSame(accepted, accepted.forWhisper())
     }
 
     @Test
     fun strangersWhisperedFollowUpDoesNotInheritOwnersTrust() {
-        val trust = SpeakerTrust(SpeakerCheck(0.9f, accepted = true, engine = "eagle", score = 0.9f))
-        val stranger = SpeakerCheck(0.05f, accepted = false, engine = "eagle", score = 0.05f).forWhisper()
+        val trust = SpeakerTrust(SpeakerCheck(0.9f, accepted = true, engine = "voice check", score = 0.9f))
+        val stranger = SpeakerCheck(0.05f, accepted = false, engine = "voice check", score = 0.05f).forWhisper()
         assertTrue(trust.refine(stranger))
         assertEquals(0f, trust.current.confidence, 0f)
         assertTrue(decide(trust) is PolicyDecision.Deny)
@@ -124,7 +124,7 @@ class WhisperRoutingTest {
 
     @Test
     fun verifiedWhisperMayDoMore() {
-        val trust = SpeakerTrust(SpeakerCheck(0.9f, accepted = true, engine = "eagle", score = 0.9f, whisperProfile = true))
+        val trust = SpeakerTrust(SpeakerCheck(0.9f, accepted = true, engine = "voice check", score = 0.9f, whisperProfile = true))
         trust.markWhisper()
         assertEquals(0.9f, trust.current.confidence, 0f)
         assertTrue(decide(trust) is PolicyDecision.Confirm)
@@ -132,7 +132,7 @@ class WhisperRoutingTest {
 
     @Test
     fun weaklyMatchedWhisperIsSafeOnly() {
-        val trust = SpeakerTrust(SpeakerCheck(0.6f, accepted = true, engine = "eagle", score = 0.6f))
+        val trust = SpeakerTrust(SpeakerCheck(0.6f, accepted = true, engine = "voice check", score = 0.6f))
         trust.markWhisper()
         assertTrue(decide(trust) is PolicyDecision.Deny) // fine for normal voice (≥0.5), not for a whisper (<0.8)
     }
