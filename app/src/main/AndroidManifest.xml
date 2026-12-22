@@ -26,6 +26,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Optional: lets Nova turn its own accessibility service on for a task and off after it, so
+         payment apps work. Android never grants this by itself; the user does, once, over adb. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- CALL_PHONE would otherwise hide Nova from devices without telephony -->
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 

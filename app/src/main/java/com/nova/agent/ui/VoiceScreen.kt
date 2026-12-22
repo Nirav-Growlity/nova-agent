@@ -190,6 +190,7 @@ fun VoiceScreen(graph: AppGraph) {
             Hint("Voiceprints are encrypted with a key held in the Android Keystore, stay on this phone, and are never backed up.", Nova.textFaint)
         }
 
+        SpeakingVoiceSection(graph)
         WhisperSection(graph)
     }
 }

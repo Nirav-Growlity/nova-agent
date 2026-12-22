@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.nova.agent.voice.tts.SpeakingVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,8 @@ data class NovaSettings(
     val speakerRejectThreshold: Float = 0.3f,
     /** M3: notice whispering (quiet replies, Whisper transcription, simple actions unless verified). */
     val whisperDetection: Boolean = true,
+    /** Who speaks once the speaking voice is downloaded; Android's voice until then. */
+    val speakingVoice: SpeakingVoice = SpeakingVoice.F1,
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -68,6 +71,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             prefs[VOICE_CHECK] = next.voiceCheckEnabled
             prefs[REJECT_BELOW] = next.speakerRejectThreshold
             prefs[WHISPER_DETECTION] = next.whisperDetection
+            prefs[SPEAKING_VOICE] = next.speakingVoice.name
         }
     }
 
@@ -85,6 +89,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         voiceCheckEnabled = p[VOICE_CHECK] ?: true,
         speakerRejectThreshold = p[REJECT_BELOW] ?: 0.3f,
         whisperDetection = p[WHISPER_DETECTION] ?: true,
+        speakingVoice = enumOr(p[SPEAKING_VOICE], SpeakingVoice.F1),
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -104,5 +109,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val VOICE_CHECK = booleanPreferencesKey("voice_check_enabled")
         val REJECT_BELOW = floatPreferencesKey("speaker_reject_threshold")
         val WHISPER_DETECTION = booleanPreferencesKey("whisper_detection")
+        val SPEAKING_VOICE = stringPreferencesKey("speaking_voice")
     }
 }

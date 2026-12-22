@@ -17,7 +17,16 @@ class AgentSession {
     fun markUntrusted() { untrustedContentSeen = true }
 
     /** A new request starts: earlier requests' words no longer count as "this request". */
-    fun beginTurn() = synchronized(words) { turn.clear() }
+    fun beginTurn() {
+        synchronized(words) { turn.clear() }
+        stoppedByUser = false
+    }
+
+    /** The user stopped an app task in this turn: no other app task may start until they ask again. */
+    @Volatile var stoppedByUser = false
+        private set
+
+    fun markStoppedByUser() { stoppedByUser = true }
 
     fun addUserWords(texts: List<String>) = synchronized(words) {
         val kept = texts.filter { it.isNotBlank() }
