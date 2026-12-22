@@ -22,10 +22,6 @@ enum class MicKind(val label: String) {
 
 enum class VoiceStyle { NORMAL, WHISPER }
 
-/** Picovoice error messages go to the Debug log; make sure the AccessKey never does. */
-internal fun redact(message: String?, accessKey: String): String =
-    message.orEmpty().let { if (accessKey.isNotEmpty()) it.replace(accessKey, "[AccessKey]") else it }
-
 /**
  * One voiceprint per mic × speaking style. A Bluetooth call-profile mic and the phone mic hear
  * a voice very differently, and a whisper has no voicing at all, so one print can't cover all four.

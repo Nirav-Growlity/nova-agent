@@ -67,9 +67,8 @@ jobs:
           sha256sum "$apk" > "$apk.sha256"
           notes="Nova ${TAG}. See the README roadmap for what each milestone adds.
 
-          Debug-signed APK built by CI. It uses the built-in \"Jarvis\" wake word because custom
-          .ppn files aren't committed. Paste your Claude API key and Picovoice AccessKey in
-          Settings after installing. See the README for setup and the on-device test plan."
+          Debug-signed APK built by CI. Paste your Claude API key in Settings after installing;
+          the wake word and voice check need no key. See the README for setup and the on-device test plan."
           gh release create "$TAG" "$apk" "$apk.sha256" \
             --title "Nova ${TAG}" \
             --notes "$notes" \

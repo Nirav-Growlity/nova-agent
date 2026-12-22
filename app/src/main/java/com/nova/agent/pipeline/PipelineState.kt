@@ -10,7 +10,7 @@ package com.nova.agent.pipeline
  *                                          └──────────────▶ IDLE_LISTENING
  *   Text input enters at THINKING. Push-to-talk enters at TRANSCRIBING.
  *   ENROLLING = the Voice tab holds the mic (voiceprint or voice test).
- *   STOPPED = wake word off (service not running or no Picovoice key); text still works.
+ *   STOPPED = wake word off (service not running or no mic); text still works.
  */
 enum class PipelineState(val label: String) {
     STOPPED("Wake word off"),

@@ -68,7 +68,7 @@ fun VoiceScreen(graph: AppGraph) {
     var job by remember { mutableStateOf<Job?>(null) }
     var stale by remember { mutableStateOf(emptySet<VoiceProfileKind>()) }
 
-    LaunchedEffect(enrolled) { stale = enrolled.filter { voice.needsReenroll(it) }.toSet() }
+    LaunchedEffect(enrolled, recording) { stale = voice.needsReenroll(enrolled) }
     // The mic may only be used while Nova is on screen (unless the service runs): stop on leave.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { job?.cancel() }
 
@@ -96,11 +96,19 @@ fun VoiceScreen(graph: AppGraph) {
         subtitle = when {
             enrolled.isEmpty() -> "Off until you enroll a voiceprint. Until then Nova answers any voice, as before."
             !s.voiceCheckEnabled -> "Switched off. Nova answers any voice."
+            stale.isNotEmpty() -> "Needs your voice again. ${stale.size} of ${enrolled.size} voiceprints can't be used."
             else -> "On. Other voices are ignored silently. ${enrolled.size} of 4 voiceprints enrolled."
         },
         trailing = { StatusPill(if (on) "On" else "Off", if (on) Nova.ok else Nova.slate) },
     ) {
         Panel(Modifier.enter(1)) {
+            if (stale.isNotEmpty()) {
+                Hint(
+                    "Nova has a new voice check that needs no key, and old voiceprints don't work with it. " +
+                        "Re-enroll them below. On a mic without a working voiceprint, Nova only does simple things by voice.",
+                    Nova.text,
+                )
+            }
             ToggleRow("Check my voice", s.voiceCheckEnabled, { v -> scope.launch { graph.settings.update { it.copy(voiceCheckEnabled = v) } } },
                 subtitle = "Ignore commands from anyone who isn't you")
             if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT) {

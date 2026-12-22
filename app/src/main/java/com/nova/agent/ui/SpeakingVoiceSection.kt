@@ -148,4 +148,5 @@ private fun VoiceRow(voice: SpeakingVoice, selected: Boolean, onSelect: () -> Un
 
 private fun megabytes(bytes: Long) = "%.0f MB".format(bytes / 1_048_576.0)
 
-private const val SAMPLE = "Hi, I'm Nova. Calling Shruti now. Phoenix Mall is about 25 minutes away in this traffic."
+/** Without "Nova": the wake word may be listening while this plays. */
+private const val SAMPLE = "Hi there. Calling Shruti now. Phoenix Mall is about 25 minutes away in this traffic."

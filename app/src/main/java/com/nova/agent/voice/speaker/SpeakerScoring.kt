@@ -3,8 +3,8 @@ package com.nova.agent.voice.speaker
 import kotlin.math.ceil
 
 /**
- * The maths between Eagle's raw per-window scores and a [SpeakerCheck]. Pure Kotlin, so it is
- * unit-tested without the native library.
+ * The maths between per-window voice scores and a [SpeakerCheck]. Pure Kotlin, so it is
+ * unit-tested without the model.
  *
  * Two numbers come out of an utterance, on purpose:
  *  - the **mean** score of the best voiceprint decides a silent reject, so one bad window
@@ -37,8 +37,8 @@ object SpeakerScoring {
         if (audio.size < window) null else audio.copyOfRange(audio.size - window, audio.size)
 
     /**
-     * [perWindow] holds Eagle's scores for each window (one value per profile), or null where
-     * Eagle found too little voice. Returns null when no window had enough voice.
+     * [perWindow] holds the scores for each window (one value per profile), or null where
+     * there was too little speech. Returns null when no window had enough voice.
      */
     fun summarize(perWindow: List<FloatArray?>): Summary? {
         val voiced = perWindow.filterNotNull().filter { it.isNotEmpty() }
@@ -62,11 +62,15 @@ object SpeakerScoring {
         return sorted[rank - 1]
     }
 
-    /** Turns a summary into the pipeline's decision. [whisper] = the best profile is a whispered one. */
+    /**
+     * Turns a summary into the pipeline's decision. [whisper] = the best profile is a whispered one.
+     * That only means something for a match: for a stranger the "best" of several low scores is
+     * chance, and calling it a whisper would turn the rejection into "unverified".
+     */
     fun decide(summary: Summary?, rejectBelow: Float, whisper: Boolean, engine: String): SpeakerCheck = when {
         summary == null -> SpeakerCheck.unverified("$engine: not enough voice to check")
         summary.mean < rejectBelow -> SpeakerCheck(
-            confidence = summary.mean, accepted = false, engine = engine, score = summary.mean, whisperProfile = whisper,
+            confidence = summary.mean, accepted = false, engine = engine, score = summary.mean, whisperProfile = false,
         )
         else -> SpeakerCheck(
             confidence = summary.low, accepted = true, engine = engine, score = summary.mean, whisperProfile = whisper,

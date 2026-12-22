@@ -4,7 +4,7 @@ A hands-free Android agent. Say **"Hey Nova, navigate to Phoenix Mall"** with ea
 
 Kotlin · Jetpack Compose · Glance · single module · no backend. Claude (`claude-haiku-5-5`) is called straight from the phone with the official Anthropic Java SDK.
 
-> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, via Picovoice Eagle) Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger) Milestone 4 ([phone actions](#phone-actions-m4): calls, SMS, WhatsApp, music, alarms, timers, notifications, fuzzy names that learn from your corrections) Milestone 5 ([any app](#any-app-m5): an accessibility service that reads and operates other apps' screens, with the same safety policy on every tap and keystroke) and Milestone 6 ([memory & routines](#memory--routines-m6): encrypted places, people and preferences, named routines whose every step goes through the policy, and Nova as an optional default assistant) and Milestone 7 ([triggers](#triggers-m7): routines that come up at a time or when you arrive or leave, as a "tap to run" notification, and routines made by voice). Each milestone, done and planned, is in the [Roadmap](#roadmap).
+> **Built so far:** Milestone 1 (voice loop in Earphone and Phone mode, five text channels, two real tools `start_navigation` and `open_app`, the safety policy, debug tooling), Milestone 2 ([voice check](#voice-check-m2): only your voice, checked on the phone) Milestone 3 ([whisper mode](#whisper-mode-m3): whisper detection, on-device Whisper, quiet replies, earbud-button trigger) Milestone 4 ([phone actions](#phone-actions-m4): calls, SMS, WhatsApp, music, alarms, timers, notifications, fuzzy names that learn from your corrections) Milestone 5 ([any app](#any-app-m5): an accessibility service that reads and operates other apps' screens, with the same safety policy on every tap and keystroke) and Milestone 6 ([memory & routines](#memory--routines-m6): encrypted places, people and preferences, named routines whose every step goes through the policy, and Nova as an optional default assistant) and Milestone 7 ([triggers](#triggers-m7): routines that come up at a time or when you arrive or leave, as a "tap to run" notification, and routines made by voice). Each milestone, done and planned, is in the [Roadmap](#roadmap).
 
 ---
 
@@ -20,9 +20,8 @@ Kotlin · Jetpack Compose · Glance · single module · no backend. Claude (`cla
 | Android Gradle Plugin | 9.5.3 (built-in Kotlin; Kotlin 2.5.0 via the Compose compiler plugin) |
 | Compose BOM | 2026.09.00 (Compose 1.12.1). The 2026.11+ BOMs need compileSdk **37.1**; switch once you install that platform. |
 | Anthropic Java SDK | `com.anthropic:anthropic-java:3.25.0` |
-| Porcupine | `ai.picovoice:porcupine-android:4.0.2` |
-| Eagle (voice check) | `ai.picovoice:eagle-android:3.0.2` |
-| sherpa-onnx (Whisper, speaking voice) | `com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4` from JitPack (the repo is restricted to that group in `settings.gradle.kts`). The APK is arm64-v8a only. |
+| Wake word | No library: `voice/wake/WakeNet.kt` runs `assets/wake/hey_nova.bin` (2.0 MB) |
+| sherpa-onnx (Whisper, voice check, speaking voice) | `com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4` from JitPack (the repo is restricted to that group in `settings.gradle.kts`). The APK is arm64-v8a only. |
 
 To keep Gradle and Kotlin daemon temp files off C:, add `-Djava.io.tmpdir=D:/android/tmp` to `org.gradle.jvmargs` and `kotlin.daemon.jvmargs` in `D:\android\gradle-home\gradle.properties`. That's the user-level file, so the repo stays portable for CI. Build:
 
@@ -34,18 +33,15 @@ $env:TEMP="D:\android\tmp"; $env:TMP="D:\android\tmp"
 D:\android\sdk\platform-tools\adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-**Prebuilt APK:** the `Release` workflow (`.github/workflows/release.yml`) runs the unit tests and builds the APK on every pull request and push to `main`. When you push a `v*` tag, or start it manually from the Actions tab, it also attaches the APK to a GitHub Release. That APK is debug-signed and has no custom `.ppn`, since `.ppn` files are tied to your Picovoice account and kept out of git. Its wake word is therefore "Jarvis" until you build with your own "Hey Nova" file.
+**Prebuilt APK:** the `Release` workflow (`.github/workflows/release.yml`) runs the unit tests and builds the APK on every pull request and push to `main`. When you push a `v*` tag, or start it manually from the Actions tab, it also attaches the APK to a GitHub Release. That APK is debug-signed.
 
-### 2. Picovoice: AccessKey and "Hey Nova"
+### 2. Wake word and voice check: nothing to set up
 
-1. Sign in at <https://console.picovoice.ai/> and copy your **AccessKey**.
-2. Open **Porcupine**, type the phrase `Hey Nova`, choose language **English** and platform **Android**, train it, and download the `.ppn`.
-3. Copy it into `app/src/main/assets/keywords/` (any file name; one containing "nova" is preferred) and rebuild.
-   Until you do, the wake word is the built-in **"Jarvis"**. Settings → Tests shows which one is loaded.
+"Hey Nova" and the voice check run on the phone with models that are inside the APK. No account, no key, no download. Record your voice on the **Voice** tab to turn the voice check on. If you used an older Nova with Picovoice: the stored AccessKey is deleted on the first start, and voiceprints recorded with Eagle can't be read by the new model, so Nova asks you to record them again (until you do, voice requests stay SAFE only).
 
 ### 3. Keys
 
-Open Nova → **Settings**, paste the **Claude API key** (from <https://platform.claude.com/>) and the **Picovoice AccessKey**, and tap **Save** for each. They're encrypted with an AES-256/GCM key held in the Android Keystore, and only the ciphertext is stored, in DataStore. Keys are never in source, BuildConfig, resources, git or logs, and app backup is disabled. Tap **Test Claude** to check the key.
+Open Nova → **Settings**, paste the **Claude API key** (from <https://platform.claude.com/>) and tap **Save**. It's encrypted with an AES-256/GCM key held in the Android Keystore, and only the ciphertext is stored, in DataStore. Keys are never in source, BuildConfig, resources, git or logs, and app backup is disabled. Tap **Test Claude** to check the key.
 
 ### 4. Permissions and OnePlus battery settings
 
@@ -106,7 +102,7 @@ Then tap **Start listening** on the Settings tab. The persistent notification sh
 ```mermaid
 flowchart LR
   subgraph Triggers
-    W[Porcupine wake word] --> V[SpeakerVerifier<br/>Picovoice Eagle]
+    W[Hey Nova detector] --> V[SpeakerVerifier<br/>CAM++ voiceprints]
     PTT[Widget Mic / QS long-press<br/>earbud button] --> STT
     V -->|release mic| STT[SpeechToText<br/>Android SpeechRecognizer en-IN, 5-best<br/>or record-first + Whisper when whispering]
     T[Chat · Widget Type · Notification reply · QS tap · Share] --> P
@@ -152,7 +148,7 @@ Text enters at THINKING · push-to-talk and the earbud button enter at TRANSCRIB
 | `security` | `KeystoreCipher` (AES/GCM, key in Android Keystore), `SecretStore` (API keys in DataStore), `SealedFile` (atomic encrypted file), `EncryptedListStore` (load once, quarantine undecryptable files) |
 | `settings` | `SettingsRepository`: mode override, sensitivities, speech toggles, saved places |
 | `audio` | `AudioModeManager` (auto Earphone/Phone + override), `MicRouter` (`setCommunicationDevice`), `AudioCapture` (Nova's own `AudioRecord`, NS/AEC, mic-silenced detection), `AudioFocusController`, `Earcon` |
-| `voice` | `wake/` Porcupine behind `WakeWordEngine` · `speaker/` `SpeakerVerifier`, Eagle (`EagleEngine`, `EagleSpeakerVerifier`), pure `SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` (picks the engine), `NovaVoice` (sherpa-onnx Supertonic 3, AudioTrack), `AndroidVoice`, `NovaVoiceStore` (resumable download + SHA-256), pure `SpeechText`, `SpokenText`, `Samples`, `VoiceChoice`, `AndroidVoicePick` |
+| `voice` | `wake/` `WakeWordEngine`, `HeyNovaWakeWord` (`SpeechGate` → `WakeNet` → `WakeTrigger`) · `speaker/` `SpeakerVerifier`, `VoiceprintVerifier`, `SpeakerModel` (sherpa-onnx), pure `VoiceMatcher`/`VoiceCalibration`/`SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` (picks the engine), `NovaVoice` (sherpa-onnx Supertonic 3, AudioTrack), `AndroidVoice`, `NovaVoiceStore` (resumable download + SHA-256), pure `SpeechText`, `SpokenText`, `Samples`, `VoiceChoice`, `AndroidVoicePick` |
 | `pipeline` | `NovaPipeline` (state machine, mic handoff, follow-up, confirm, cancel window), `PromptBroker` (one pending question any surface can answer), `Replies` (yes/no/cancel), `SpeakerTrust` (voice confidence for a whole conversation), `WhisperRouting` (which listen path, how loud to reply) |
 | `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `ClaudeClients` (one SDK client, shared with `ScreenAgent`), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`), `AgentSession` (the user's own words, untrusted-content flag) |
 | `screen` | M5: `ScreenAgent` (any-app loop), `ScreenTools` (`read_screen`, `look_at_screen`, `tap`, `tap_point`, `type_text`, `scroll`, `back`, `wait_for`), pure `ScreenNode`/`ScreenFlattener`, `ScreenRequests` (screen action → `ActionRequest`), `TaskBudget`, `Playbooks`; `ScreenDriver` (node actions, screenshots, gestures), `ActingOverlay` |
@@ -172,26 +168,68 @@ Text enters at THINKING · push-to-talk and the earbud button enter at TRANSCRIB
 - **Policy inputs are future-proof.** `PolicyContext` carries channel, audio mode, lock state, speaker confidence and a whisper flag. Low-confidence voice and unsure whispers are limited to SAFE. M2 supplies real speaker confidence, M3 a real whisper flag.
 - **Claude loop.** A manual loop on `client.messages()`: strict tools, `OutputConfig.Effort.LOW`, no sampling parameters. Tool input is read via `toolUse._input().convert(Map::class.java)`. `stop_reason` is checked every turn: `refusal` and `max_tokens` roll the turn back so no half-written tool call is ever run. The system prompt and tools are cached (`systemOfTextBlockParams` + `CacheControlEphemeral`) and never contain per-request data. A second, automatic breakpoint caches the growing conversation during tool loops. Check `cacheRead`/`cacheWrite` on the Debug tab.
 - **Mis-hearings.** All N-best hypotheses go to Claude together with contact names, app labels and saved places, so "call shooty" can resolve to Shruti. The same lists bias the recognizer.
-- **Mic handoff.** Porcupine reads from Nova's `AudioRecord`, which is released before `SpeechRecognizer` starts and reopened afterwards. *Shared* recognizer audio (Settings) instead pipes Nova's mic into the recognizer through `EXTRA_AUDIO_SOURCE`, which avoids clipping the first word and keeps headset routing and noise suppression. Not every recognizer honours that extra, so it is opt-in.
+- **Mic handoff.** The wake word detector reads from Nova's `AudioRecord`, which is released before `SpeechRecognizer` starts and reopened afterwards. *Shared* recognizer audio (Settings) instead pipes Nova's mic into the recognizer through `EXTRA_AUDIO_SOURCE`, which avoids clipping the first word and keeps headset routing and noise suppression. Not every recognizer honours that extra, so it is opt-in.
 - **Bluetooth.** A headset mic needs the SCO / LE-Audio voice link, which drops music to call quality. Settings → *Wake-word mic in Earphone mode* chooses between the headset (best pickup, worse music) and the phone mic (music unaffected; the link only comes up while you give a command). While the link is up, Nova speaks on the voice-communication path so replies land in the earphones.
 - **Background launches** (see below) are handled in one class and every launch logs its path.
 
+### Wake word
+
+"Hey Nova" is detected in plain Kotlin on the mic thread, with no account and no second native runtime:
+
+1. `SpeechGate` compares each 32 ms frame with the background level. In a quiet room that is all that runs. When something is louder, the last 2.2 s are replayed first, so "Hey" isn't clipped.
+2. `WakeNet` turns audio into 32 mel bands and runs Google's `speech_embedding` network incrementally (about 70 million multiply-adds per second of audio), then a small classifier trained for "Hey Nova".
+3. `WakeTrigger` fires when two neighbouring scores (80 ms apart) average above the threshold. The sensitivity sliders set that threshold (`WakeThreshold`).
+
+The classifier was trained on computer voices only: about 320 speakers from 16 openly licensed voice packs saying "Hey Nova" (alone and running into a command) and about 50 near misses, mixed with real noise and music, echo, Bluetooth band-limiting and simulated whispering, against 67 hours of other speech, music and noise. **Measured on a PC** with other voices and recordings than it was trained on. The default sensitivity (0.5) is the 0.80 column; earphones (0.6) are 0.72, whisper mode goes down to 0.56–0.64.
+
+| "Hey Nova" caught, by score needed | clips | 0.60 | 0.70 | **0.80** | 0.90 |
+|---|---|---|---|---|---|
+| Clean, all test voices | 576 | 99.3 % | 99.3 % | **98.8 %** | 96.0 % |
+| – a synthesiser never used in training (Kitten) | 24 | 100 % | 100 % | **100 %** | 100 % |
+| – Hindi voices (Piper; never used in training) | 30 | 96.7 % | 96.7 % | **93.3 %** | 83.3 % |
+| – Indian speakers in English (VCTK) | 18 | 100 % | 100 % | **100 %** | 94.4 % |
+| Echoey room | 576 | 98.6 % | 97.9 % | **96.5 %** | 92.0 % |
+| Bluetooth call quality | 528 | 99.4 % | 99.1 % | **98.7 %** | 95.5 % |
+| People talking behind, 10 dB quieter | 576 | 89.2 % | 86.8 % | **82.3 %** | 76.6 % |
+| People talking behind, 5 dB quieter | 528 | 69.9 % | 65.2 % | **59.3 %** | 51.7 % |
+| Whispered (simulated) | 576 | 97.7 % | 97.6 % | **95.0 %** | 91.8 % |
+| **False wakes** in 7.1 h of recorded speech | | 5 | 3 | **0** | 0 |
+| **False wakes** in 7.7 h of music and 1.4 h of noise | | 2 | 0 | **0** | 0 |
+
+Things that sound alike still wake it at 0.80: "Hey Noah" (67 of 98 clips), "Hey nobody…" (29), "The Innova is parked outside" (10 of 97), "Hey Norah" (8), "Hey no" (7), "Innova" alone (5). "Hey Google", "Hey Siri", "Hey now" and "Supernova": none.
+
+These are computer voices mixed with recorded noise. Most test voices come from synthesisers that training also used (with other speakers), so expect real use to be worse. They don't show how well it hears *you*, a real whisper, music or TV; see the phone tests. Why not sherpa-onnx's ready-made keyword spotter: on the first synthetic test it caught 42 of 60 "Hey Nova" (44 tuned), and the settings that caught 87 % also fired on "hey nobody" and "hey Norah"; its English model is trained on GigaSpeech, which is reported to be for research use only.
+
+**Battery**: every 10 minutes Debug shows `Wake word: 10 min heard, network on 12%, CPU 1.5% of one core, best non-trigger 0.41`. "Network on" is the share of time the room wasn't quiet.
+
 ### Voice check (M2)
 
-Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) compares your voice with voiceprints you record on the **Voice** tab.
+A speaker-recognition model (3D-Speaker CAM++, 28 MB, inside the APK, run by the sherpa-onnx library Whisper already uses) compares your voice with voiceprints you record on the **Voice** tab. It works the same with the wake word off. It replaced Picovoice Eagle.
+
+`VoiceCalibration` turns the model's similarity into the 0–1 score used below. **Measured on a PC** through the app's own steps (36 recorded people, 6 of them Indian, and 31 synthetic voices; about 25 s of enrollment on the same simulated mic; half the clips with echo and noise):
+
+| Clip | Same person | dropped (< 0.3) | ≥ 0.5 (calls, texts) | ≥ 0.8 (whispered) | Someone else | gets past 0.3 (SAFE only) | ≥ 0.5 | ≥ 0.8 |
+|---|---|---|---|---|---|---|---|---|
+| "Hey Nova", synthetic voices | 122 | 1.6 % | 93.4 % | 66 % | 3,660 | 7.7 % | 1.3 % | 0.08 % |
+| 0.6–0.85 s of any real speech | 718 | 12.1 % | 64 % | 24 % | 17,942 | 2.6 % | 0.28 % | 0.01 % |
+| 2.5–7 s of real speech | 720 | 0.4 % | 86 % | 60 % | 18,000 | 5.1 % | 0.20 % | 0 |
+
+So a bare "Hey Nova" is a weak check on its own and a spoken command is a good one. Because trust only goes down in a conversation, a wake phrase scoring under 0.5 also limits what follows; saying "Hey Nova" as part of enrollment (the first sentence) helps. Real whispers, and enrolling on one mic and speaking on another, are not measured. Like any voice check it can be fooled by a recording of you, which is why calls and texts still ask first.
+
+A recording that sounds like two people is refused: with real voices, at most 3 of 900 half-and-half mixes were accepted, and 97 % of one-person recordings pass the first time.
 
 - **Four voiceprints**: phone mic and earphone mic, each in a normal voice and a whisper. A Bluetooth call-profile mic and the phone mic hear a voice very differently, and a whisper has no voicing. Enrollment records through the same path Nova listens on (VOICE_RECOGNITION, NS/AEC on the phone mic, the Bluetooth voice link for earphones). It checks where the audio really came from, pauses other audio, and aborts if a call or another assistant takes the mic. Audio is only ever compared with voiceprints from the same mic.
 - **What is checked**: the wake phrase (the last ~1.5 s before detection), before anything audible happens. In *Shared* recognizer mode the command, follow-ups and spoken answers are checked too.
 - **Decisions** (`SpeakerScoring`, unit-tested):
 
-  | Eagle says | Nova does |
+  | Voice check says | Nova does |
   |---|---|
   | mean score below the reject line (default 0.3, Voice tab → Tuning) | someone else: dropped silently, no beep, no reply, logged on Debug |
   | accepted | confidence = a low quantile across windows, so "owner starts the sentence, someone else finishes it" can't borrow the owner's score |
-  | not enough voice to judge, voiceprints unreadable or from an older Eagle, Eagle can't start | allowed, but confidence 0: SAFE actions only. Nova never goes deaf, and never treats these as "voice check off". |
+  | not enough voice to judge, voiceprints unreadable or recorded with the old Eagle check, the model can't start | allowed, but confidence 0: SAFE actions only. Nova never goes deaf, and never treats these as "voice check off". |
   | best match is a whispered voiceprint | the policy's whisper flag is set (SENSITIVE needs ≥ 0.8) |
 
-- **One trust value per conversation** (`SpeakerTrust`): every check can only lower it, and `ActionPolicy` reads the current value when it decides. A spoken "yes" that Eagle scored must meet the policy's bar itself; a "cancel" is always honoured.
+- **One trust value per conversation** (`SpeakerTrust`): every check can only lower it, and `ActionPolicy` reads the current value when it decides. A spoken "yes" that was scored must meet the policy's bar itself; a "cancel" is always honoured.
 - **Push-to-talk** counts as the owner only while the phone is unlocked; locked, it starts unverified. Typed input skips voice check (it already needs an unlocked phone).
 - **Direct recognizer mode** (the default) checks only the wake phrase, so someone could speak the command after you say the wake word. Since M4, a SENSITIVE voice action whose command wasn't checked (Direct mode, or voice check off) needs an unlocked phone in every mode, and Nova suggests enrolling your voice and *Shared* mode for hands-free calls and texts.
 - **Privacy**: voiceprints are encrypted with their own Keystore key (`nova_voiceprints_v1`), stay in app storage, are excluded from backup and transfer, and never appear in logs (Debug shows scores only).
@@ -200,12 +238,12 @@ Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) comp
 
 - **Detecting a whisper** (`WhisperDetector`, unit-tested): a whisper is speech that is clearly above the background but has **no pitch**, and is quiet. Per 32 ms frame Nova measures the level (RMS, dBFS) and voicing (the strongest autocorrelation at a 70–400 Hz pitch period). The background is a low percentile of the frame levels. If under 25 % of the speech frames are voiced and the speech is below −22 dBFS, it's a whisper. Every verdict is logged on Debug as `WHISPER?` with its numbers, so the thresholds can be tuned.
 - **What is checked**: the wake phrase (last 2 s of the pre-roll) always; in *Shared* recognizer mode also the command, follow-ups and answers; in record-first mode every recorded clip. In *Direct* mode a command whispered after a normal "Hey Nova" goes unnoticed (Nova never has that audio).
-- **Record-first + Whisper**: when the request is whispered (and the model is downloaded), Nova doesn't hand the mic to SpeechRecognizer. Its own capture keeps running (no gap after the wake word), an `Endpointer` ends the clip after ~1 s of silence (max 12 s), `Gain` lifts it to about −20 dBFS (max +30 dB, soft-limited), and sherpa-onnx runs **Whisper tiny.en (int8)** on the phone. Eagle checks the raw clip, never the boosted one. Whisper's "[BLANK_AUDIO]" tags and invented filler ("Thank you.") are discarded. The model loads when a whisper is first detected and is freed when whisper state ends.
+- **Record-first + Whisper**: when the request is whispered (and the model is downloaded), Nova doesn't hand the mic to SpeechRecognizer. Its own capture keeps running (no gap after the wake word), an `Endpointer` ends the clip after ~1 s of silence (max 12 s), `Gain` lifts it to about −20 dBFS (max +30 dB, soft-limited), and sherpa-onnx runs **Whisper tiny.en (int8)** on the phone. The voice check uses the raw clip, never the boosted one. Whisper's "[BLANK_AUDIO]" tags and invented filler ("Thank you.") are discarded. The model loads when a whisper is first detected and is freed when whisper state ends.
 - **Model download**: three files from a pinned Hugging Face commit, each streamed to `.part`, checked against its size and SHA-256, then renamed. A file under its real name is always a verified one. Plain `HttpURLConnection`, stored in `noBackupFilesDir`.
-- **Whisper state**: for 3 minutes after a whisper, Porcupine sensitivity is raised by 0.2 (to at most 0.9), push-to-talk and follow-ups record first, and earcons are quiet. A normal-voice wake word goes back to the normal recognizer.
+- **Whisper state**: for 3 minutes after a whisper, wake word sensitivity is raised by 0.2 (to at most 0.9), push-to-talk and follow-ups record first, and earcons are quiet. A normal-voice wake word goes back to the normal recognizer.
 - **Quiet replies** (`WhisperRouting`): Earphone mode speaks at 30 % volume; Phone mode doesn't speak at all, and the reply shows in the notification and chat.
-- **Policy**: `PolicyContext.whisper` is set when the request was detected as a whisper or matched a whispered voiceprint, and Claude is told (`whisper: yes`). `ActionPolicy` then needs voice confidence ≥ 0.8 for anything beyond SAFE. Voiceprints are mostly recorded in a normal voice, so Eagle often rejects your own whisper. A rejected whisper is therefore kept as **unverified** (SAFE only) instead of dropped. A whisper that nobody could check (voice check off, no voiceprints) also counts as unverified. Push-to-talk on an unlocked phone stays trusted.
-- **Earbud button** (`VoiceTriggerActivity`): a long-press makes Android send `ACTION_VOICE_COMMAND` to the app chosen for it. Nova records first (if the model is there) with quiet earcons. Any app can send that intent, so the activity reads no extras, shows nothing, finishes at once and works only while the listening service runs. The request is trusted like the wake word, never like push-to-talk: the recorded command is checked by Eagle. Wired headsets send a different intent when locked (`VOICE_SEARCH_HANDS_FREE`); that one isn't handled yet.
+- **Policy**: `PolicyContext.whisper` is set when the request was detected as a whisper or matched a whispered voiceprint, and Claude is told (`whisper: yes`). `ActionPolicy` then needs voice confidence ≥ 0.8 for anything beyond SAFE. Voiceprints are mostly recorded in a normal voice, so the voice check often rejects your own whisper. A rejected whisper is therefore kept as **unverified** (SAFE only) instead of dropped. A whisper that nobody could check (voice check off, no voiceprints) also counts as unverified. Push-to-talk on an unlocked phone stays trusted.
+- **Earbud button** (`VoiceTriggerActivity`): a long-press makes Android send `ACTION_VOICE_COMMAND` to the app chosen for it. Nova records first (if the model is there) with quiet earcons. Any app can send that intent, so the activity reads no extras, shows nothing, finishes at once and works only while the listening service runs. The request is trusted like the wake word, never like push-to-talk: the recorded command goes through the voice check. Wired headsets send a different intent when locked (`VOICE_SEARCH_HANDS_FREE`); that one isn't handled yet.
 
 ### Speaking voice
 
@@ -324,17 +362,17 @@ On a secure lock screen, Maps opens behind the keyguard and shows after you unlo
 
 ### APK size
 
-The debug APK is ~135 MB: ~100 MB of unshrunk dex (the Anthropic Java SDK ships thousands of generated model classes) plus ~29 MB of ONNX Runtime and sherpa-onnx native code for Whisper and the speaking voice (arm64 only; the models themselves are downloaded, not bundled). For a release, turn on `isMinifyEnabled`. `proguard-rules.pro` already has the Jackson, Kotlin-reflection and Porcupine JNI keep rules. Narrowing `-keep class com.anthropic.**` to the packages you use is the main size lever; test thoroughly when you do, since Jackson needs the model classes intact.
+The debug APK is ~162 MB: ~100 MB of unshrunk dex (the Anthropic Java SDK ships thousands of generated model classes), ~29 MB of ONNX Runtime and sherpa-onnx native code (arm64 only), the 28 MB voice check model and the 2.0 MB wake word model. The Whisper and speaking voice models are downloaded, not bundled. The voice check model is bundled because the check must never be missing or depend on a download. For a release, turn on `isMinifyEnabled`. `proguard-rules.pro` already has the Jackson, Kotlin-reflection and sherpa-onnx JNI keep rules. Narrowing `-keep class com.anthropic.**` to the packages you use is the main size lever; test thoroughly when you do, since Jackson needs the model classes intact.
 
 ---
 
 ## What to test on the phone
 
-Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <your address>`), tap **Start listening**. Keep the **Debug** tab handy: every interaction logs channel, mode, mic and output, all transcripts, Claude usage (with cache hits), policy decisions, the launch path and per-stage latency.
+Install, finish **Setup**, paste the Claude key, add a saved place (e.g. `Home = <your address>`), tap **Start listening**. Keep the **Debug** tab handy: every interaction logs channel, mode, mic and output, all transcripts, Claude usage (with cache hits), policy decisions, the launch path and per-stage latency.
 
 | # | Mode | Steps | Expect |
 |---|---|---|---|
-| a | **Earphone**, screen off | BT earphones in, notification says *Earphone mode*. Lock the phone, screen off. Say "Hey Nova" ("Jarvis" without the .ppn), beep, "navigate to Phoenix Mall Whitefield". | Spoken "Navigating to …", ~3 s cancel window ("cancel" stops it), then Maps navigation (Debug: `FULL_SCREEN_INTENT`). Reply in the earphones. |
+| a | **Earphone**, screen off | BT earphones in, notification says *Earphone mode*. Lock the phone, screen off. Say "Hey Nova", beep, "navigate to Phoenix Mall Whitefield". | Spoken "Navigating to …", ~3 s cancel window ("cancel" stops it), then Maps navigation (Debug: `FULL_SCREEN_INTENT`). Reply in the earphones. |
 | a2 | Earphone | Same, but "navigate to the mall". | Nova asks which one; answer without the wake word within ~8 s. |
 | b | **Phone**, on a desk | No headset; notification says *Phone mode*. Screen off. Same command from ~1 m away. | Same, reply from the speaker at moderate volume; Debug shows `NS+AEC` effects if the device has them. |
 | c1 | Text, widget | Widget → **Type** → "navigate to home". | Sheet shows "Navigating to …" with a Cancel button, then Maps (`DIRECT`). Spoken only in Earphone mode (Settings toggle). |
@@ -343,6 +381,15 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | e | Mode switching | Connect and disconnect earphones while idle. | Notification and Chat header switch modes; Debug logs "Audio mode → …". Manual override in Settings wins. |
 | f | Unlocked, other app open | In YouTube, say the wake word + "navigate home". | With overlay permission: `OVERLAY` opens Maps. Without it: heads-up "Open Google Maps" to tap. |
 | g | QS tile, share | Tile tap/long-press. Share a link into Nova. | Floating input / push-to-talk; shared text shows in the sheet. |
+
+**Wake word.** Debug shows `Wake word "Hey Nova"` with its score for every detection.
+
+| # | Steps | Expect |
+|---|---|---|
+| k1 | Say "Hey Nova" 20 times each: phone on a desk at 1 m, at 3 m, and with earphones. | Count the misses. At least 18 of 20 at 1 m. More misses: raise the sensitivity by 0.1 and repeat. |
+| k2 | "Hey Nova navigate home" in one breath, after half a minute of silence. | "Hey" isn't clipped (it wakes), and *Shared* mode or whisper mode hears "navigate" too, without a beep (Debug: `Still talking after the wake word`). In *Direct* mode wait for the beep. |
+| k3 | Talk normally, play a video or music for an hour near the phone. | Note the false wakes (each logs its score) and the best non-trigger score. More than one an hour: lower the sensitivity by 0.1. |
+| k4 | Overnight: battery at 100 %, unplugged, screen off, listening on, quiet room. Compare with a night with listening off. Repeat for 2 hours with a TV on. | Note the % lost each way, Settings → Battery → Nova, and the `CPU …% of one core` lines. |
 
 **Voice check (M2).** On the Voice tab, enroll all four voiceprints (earphones connected for the earphone ones). Debug shows a `VOICE CHECK` line for every wake word and, in Shared mode, every command.
 
@@ -354,12 +401,14 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | v4 | Whisper "Hey Nova, open YouTube". | Opens (SAFE). Debug shows a whisper voiceprint match, or "not enough voice" (SAFE only). |
 | v5 | Delete all voiceprints. | Nova answers any voice again (M1 behaviour); Voice tab says voice check is off. |
 | v6 | During enrollment, switch to another app. | Enrollment stops (mic is released when Nova leaves the screen). |
+| v7 | Update from a version with Eagle voiceprints. | No crash. Voice tab and Setup ask you to record again; until then voice requests are SAFE only and Debug says why. |
+| v8 | Turn listening for the wake word off, then use the widget mic with the phone locked, the assistant gesture and the earbud button, you and then someone else. | The voice check still runs (`VOICE CHECK` lines); the other person gets no calls or texts. |
 
 **Whisper mode (M3).** Download the Whisper model first (Voice tab). Watch the `WHISPER?` lines on Debug; they show the voiced share, speech level and background level for every check.
 
 | # | Steps | Expect |
 |---|---|---|
-| w1 | Say "Hey Nova, open YouTube" normally, then whisper it, in both modes (phone ~20 cm from your mouth for Phone mode). | Normal: `WHISPER? normal voice`, voiced ≥ 0.5. Whisper: `whisper`, voiced < 0.25. Note the numbers if it gets this wrong. Porcupine may miss a whispered "Hey Nova" at normal sensitivity; start with w3 if so. |
+| w1 | Say "Hey Nova, open YouTube" normally, then whisper it, in both modes (phone ~20 cm from your mouth for Phone mode). | Normal: `WHISPER? normal voice`, voiced ≥ 0.5. Whisper: `whisper`, voiced < 0.25. Note the numbers if it gets this wrong. The detector may miss a whispered "Hey Nova" at normal sensitivity; start with w3 if so. |
 | w2 | Whispered request in **Earphone** mode: "Hey Nova" (whispered), then "navigate home" (whispered). | Debug: AUDIO ROUTE `record-first (Whisper)`, `TRANSCRIPT (Whisper tiny.en …)`, latency lines `record`, `whisper decode`. Reply in the earphones at low volume. |
 | w3 | Same in **Phone** mode. | No spoken reply; the answer shows in the notification and chat. |
 | w4 | After a whisper, wait < 3 min and whisper "Hey Nova" again. | Wakes more easily (status shows the raised sensitivity). After 3 min it drops back (Debug: "Whisper model unloaded"). |
@@ -465,7 +514,7 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 
 **What I couldn't verify without the device:** everything audio and launch-related, as listed below. The code compiles, the unit tests pass, and the logic is in place, but none of it has run on real hardware yet.
 
-- Porcupine detection quality, and the right sensitivity per mode.
+- How well "Hey Nova" is heard with real voices, an Indian accent, noise and music (k1–k3), the right sensitivity per mode, and the battery cost (k4).
 - Whether OxygenOS's on-device recognizer has en-IN. If not, Nova requests the model download and falls back to the online recognizer; Debug shows `on-device` or `online`.
 - Whether the recognizer follows the Bluetooth SCO mic in *Direct* mode.
 - Whether *Shared* recognizer audio is honoured.
@@ -475,7 +524,7 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - Whether `setCommunicationDevice` picks the right sink for your earphones. Debug logs "no communication device" or "refused" if not.
 - Whether long-press on the QS tile opens push-to-talk (some OEM shades show tile details instead).
 - Glance widget rendering.
-- **M3:** the whisper thresholds on real mics (w1); whether Porcupine fires on a whispered wake phrase at all (it may need the earbud button to start whisper state); Whisper tiny.en accuracy on Indian-English whispers and its latency on the Nord 6 (Debug `whisper load` / `whisper decode`); whether the Bluetooth stack sends `VOICE_COMMAND` to Nova on a long-press, or the default assistant keeps it, and whether some earbuds play an error tone because Nova doesn't call `BluetoothHeadset.startVoiceRecognition`; whether NS on the phone mic flattens whispers (it stays on in Phone mode); the model download over mobile data and the Hugging Face CDN redirect.
+- **M3:** the whisper thresholds on real mics (w1); whether the detector fires on a whispered wake phrase at all (it may need the earbud button to start whisper state); Whisper tiny.en accuracy on Indian-English whispers and its latency on the Nord 6 (Debug `whisper load` / `whisper decode`); whether the Bluetooth stack sends `VOICE_COMMAND` to Nova on a long-press, or the default assistant keeps it, and whether some earbuds play an error tone because Nova doesn't call `BluetoothHeadset.startVoiceRecognition`; whether NS on the phone mic flattens whispers (it stays on in Phone mode); the model download over mobile data and the Hugging Face CDN redirect.
 - **M4, checked on an Android 17 emulator (typed chat):** permissions and notification-access setup; ambiguous names ("call shruti" → which one?); the call confirmation, cancel window and `placeCall` (Telecom dials through the SIM); SMS to a contact with two numbers (asks mobile/work, reads the message back, sent report arrives, the message lands in the SMS provider word for word); timer and alarm via Clock with `EXTRA_SKIP_UI`; YouTube Music opened by `MEDIA_PLAY_FROM_SEARCH` (playback not checked: no account); reading notifications with an OTP, an unsaved number and an injected "remember that Mom means …" (code and number hidden, injection ignored); learning refused after notifications, allowed after a reset, used on the next request, listed and forgotten in Settings.
 - **M4, still needs the phone:** voice and the Phone-mode/unlock rules end to end; `placeCall` and Clock launches with the screen off or locked on OxygenOS; dual SIM defaults and sent reports on both SIMs; real music playback and whether a playing app's audio focus cuts off Nova's reply; WhatsApp (not on the emulator); whether the notification listener stays connected after OxygenOS kills Nova (Nova calls `requestRebind`).
 - **M5, checked on an Android 17 emulator (typed chat):** Setup step 8 and enabling the service (Android shows the description); `use_app` → Settings opened, the overlay card with step count, confirmations on the card written from the screen ("Should I tap "Search Settings" in Settings?", "Should I type "battery saver" into the "Search settings" field?"), Yes on the card carried on, a search in Settings completed; touching the screen outside the card stopped the task, the touch did not reach the app, and Nova replied "Stopped.". Found and fixed on the emulator: the status bar was picked as "the screen" after a tap (now only an active app window, or an active system window like the shade, is), and Settings search runs in its own package (now covered by the Settings rule). The service stayed enabled and bound across `adb install -r` when checked; once it was found turned off after a reinstall, most likely by the emulator test harness's own UI automation (see m11).
@@ -484,7 +533,7 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - **M6, still needs the phone:** everything by voice (r2, mem6), quiet hours, `use_app` steps inside a routine and the routine time caps on real apps (r4, r5), injected routine names in notifications (r7, covered by unit tests), the assistant gesture with listening on, the `ASSISTANT` launch path on OxygenOS, the recognizer proxy (a3), and switching back to Google (a4).
 - **M7, checked on an Android 17 emulator:** the trigger editor; *Allow exact times* and the note disappearing on return; a *Once* trigger armed as an exact alarm (`dumpsys alarm`: `exactAllowReason=permission`) and firing on the minute as "good morning is ready. Tap to run." with "A routine is ready" as the lock-screen version; the tap opening Chat and running `run_routine(id=…)` with every step's policy line; *Use where I am now* with the location prompt, *Allow all the time*, the proximity alert registered with Android's geofence manager, and an arrival posting "gym time is ready. Tap to run."; re-arming while inside posting nothing. Found and fixed on the emulator: the tap run started before Chat was on screen, so an app-opening step became a background start (the run now waits for Chat); the fused provider never answering without Play services (*Use where I am now* now asks every provider). After `adb reboot` (t7) the overloaded emulator (load average 37) killed Nova during startup before `BOOT_COMPLETED` arrived, so the alarm was missed. Opening Nova 3 minutes later posted the missed "good morning is ready" (within the 30-minute grace) and re-armed it for the next day.
 - **M7, still needs the phone:** t7 (a trigger re-armed by `BOOT_COMPLETED` alone, without opening Nova), t3, t15–t17 (lock screen tap, OxygenOS killing alarms, battery optimisation and doze, a real arrival in the background, the `ASSISTANT` ack on OxygenOS), and everything by voice.
-- **M2:** Eagle's real score ranges on the Nord 6 (the 0.3 / 0.5 / 0.8 thresholds are starting points until v1/v2 are done), whether whispered enrollment reaches 100 % at voice threshold 0.1, `minProcessSamples` (logged on Debug at Eagle start), whether the Bluetooth link reports its route in time for the enrollment mic check, and whether partly-silent windows at the edges of a command pull your confidence under 0.5 (you'd see "accepted, confidence 0.4x" on Debug; widen the windows or raise the quantile in `SpeakerScoring` if so).
+- **M2:** the voice check's real score ranges on the Nord 6 (the thresholds come from recordings and synthetic voices; do v1/v2), scores for whispers, how long the model takes to load and score (Debug latency lines), whether the Bluetooth link reports its route in time for the enrollment mic check, and whether partly-silent windows at the edges of a command pull your confidence under 0.5 (you'd see "accepted, confidence 0.4x" on Debug).
 
 ---
 
@@ -492,12 +541,21 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 
 | Milestone | What | Where it plugs in |
 |---|---|---|
-| **M2 Voice check** ✅ | Picovoice Eagle enrollment (normal + whispered, both modes); silently drop other voices; real confidence into `ActionPolicy` | Done: `EagleSpeakerVerifier`, Voice tab, `SpeakerTrust`. See [Voice check](#voice-check-m2) |
+| **M2 Voice check** ✅ | Enrollment (normal + whispered, both modes); silently drop other voices; real confidence into `ActionPolicy` | Done: `VoiceprintVerifier`, Voice tab, `SpeakerTrust`. See [Voice check](#voice-check-m2) |
 | **M3 Whisper mode** ✅ | RMS/voicing detector, gain/AGC, on-device Whisper (sherpa-onnx), higher wake sensitivity, quiet replies; media-button long-press trigger | Done: `voice/whisper/`, `WhisperRouting`, record-first listening, `VoiceTriggerActivity`. See [Whisper mode](#whisper-mode-m3) |
 | **M4 Phone actions** ✅ | Call, SMS/WhatsApp (SENSITIVE), music, alarms/timers, read notifications; fuzzy contacts/places; learn from corrections | Done: nine new tools, `ContactResolver`, `Telephony`, `NameMatcher`, `CorrectionStore`, `NovaNotificationListener`; the Direct-mode gap is mitigated in `ActionPolicy` (unchecked SENSITIVE commands need an unlocked phone). See [Phone actions](#phone-actions-m4) |
 | **M5 Any app** ✅ | `NovaAccessibilityService` observe→act loop (`read_screen`, `tap`, `type_text`, `scroll`, …), vision fallback, playbooks, 25-step / 2-min limits, pocket-safety overlay | Done: `use_app` → `ScreenAgent`, `ScreenRequests` (every tap/type an `ActionRequest` with `uiTexts` / `fieldHints` / `isPasswordField`), `ActingOverlay`, `ACCESSIBILITY` launch path, Setup step 8. See [Any app](#any-app-m5) |
 | **M6 Memory & routines** ✅ | Places/people/preferences, routines, optional default digital assistant | Done: `MemoryStore` + `remember`/`forget`/`recall`, `MemoryContext` in `<context>`, `RoutineRunner` + `run_routine` (every step through `ActionExecutor`), `NovaInteractionService` + `ASSISTANT` launch path, Settings → Memory / Routines, Setup step 9. See [Memory & routines](#memory--routines-m6). Time and arrival triggers are follow-ups |
 | **M7 Triggers & hardening** ✅ | Time triggers ("every weekday at 7:00", "once at 18:30") and arrival/leaving triggers for remembered places that post a "tap to run" notification (a trigger is never the user); routines made by voice; the M6 follow-ups (WhatsApp which-number, namesakes, steps that would ask, Hindi secret words, 7-digit numbers, "12,560034", learned-names load race, the ASSISTANT path's silent refusal) | Done: `routines/triggers/` (AlarmManager, framework proximity alerts, boot receiver), `create_routine`, Settings → Routines trigger editor, Setup step 10. See [Triggers](#triggers-m7) |
+
+## Model licences
+
+| Model | Used for | Licence |
+|---|---|---|
+| Google `speech_embedding`, ONNX conversion from [openWakeWord](https://github.com/dscripka/openWakeWord) v0.5.1 | Wake word features (in `hey_nova.bin`) | Apache-2.0. openWakeWord's own ready-made wake words are CC BY-NC-SA and are **not** used. |
+| "Hey Nova" classifier | Wake word (in `hey_nova.bin`) | Made for this project. Training audio: Piper voices whose data is CC BY 4.0, CC0, Apache-2.0, public domain or free for any use (LibriTTS-R, VCTK, ARU, CMU Arctic and ten single voices) and Kokoro (Apache-2.0); LibriSpeech and Google Speech Commands (CC BY 4.0); MUSAN noise; openly licensed music from the Free Music Archive. No audio is in the app. |
+| [3D-Speaker](https://github.com/modelscope/3D-Speaker) CAM++ (VoxCeleb), from the sherpa-onnx releases | Voice check | Apache-2.0 (code and model). It was trained on VoxCeleb, which its makers offer "for research purposes" under CC BY 4.0. Fine for personal use; check this before selling Nova. |
+| sherpa-onnx / ONNX Runtime | Runs the voice check and Whisper | Apache-2.0 / MIT |
 
 ## Privacy notes
 
@@ -507,5 +565,5 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - **Default assistant (M6, optional):** Nova never reads the screen when you make the assistant gesture. Other apps' speech recognition requests pass through Nova's proxy to another recognizer on the phone (Google's when installed); Nova logs only which recognizer it used, never audio or text.
 - **Triggers (M7):** a trigger sends nothing to Claude. The tap runs the routine like **Run now** (no Claude call unless a step makes one, such as `use_app`). A routine made by voice is your request to Claude like any other; Claude sees its name and steps as you said them. **Location** stays on the phone: Nova reads it only when you tap *Use where I am now* at a place, stores that point encrypted (`memory/pins.bin`, own Keystore key), hands it to Android's `LocationManager` for the proximity alert, and never sends it to Claude, writes it to the Debug log or the trigger state (which holds hashes and times only), or adds anything about location to `<context>`. On phones with Google Play services Android's own location, and so the proximity alert, comes from Google's fused location provider.
 - Learned corrections are encrypted on the phone (own Keystore key) and can be deleted in Settings. Calls and texts go through your SIM; Nova keeps no copy.
-- Wake-word detection (Porcupine) and voice check (Eagle) run on-device; Picovoice only validates the AccessKey online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face. The speaking voice works the same way: replies are turned into sound on the phone.
+- Wake-word detection and the voice check run entirely on the phone and never go online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face. The speaking voice works the same way: replies are turned into sound on the phone.
 - The Debug log stays in memory and is never written to disk.

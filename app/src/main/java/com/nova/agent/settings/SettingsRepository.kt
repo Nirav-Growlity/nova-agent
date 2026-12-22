@@ -37,7 +37,7 @@ data class NovaSettings(
     val listeningEnabled: Boolean = true,
     /** M2: check voice against enrolled voiceprints (only has an effect once one is enrolled). */
     val voiceCheckEnabled: Boolean = true,
-    /** Eagle mean score below this = someone else, dropped silently. Tune with "Test my voice". */
+    /** Mean voice score below this = someone else, dropped silently. Tune with "Test my voice". */
     val speakerRejectThreshold: Float = 0.3f,
     /** M3: notice whispering (quiet replies, Whisper transcription, simple actions unless verified). */
     val whisperDetection: Boolean = true,
@@ -97,8 +97,9 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
 
     private companion object {
         val MODE = stringPreferencesKey("mode_override")
-        val EAR_SENS = floatPreferencesKey("earphone_sensitivity")
-        val PHONE_SENS = floatPreferencesKey("phone_sensitivity")
+        // Not Porcupine's "earphone_sensitivity" and "phone_sensitivity": another scale.
+        val EAR_SENS = floatPreferencesKey("wake_sensitivity_earphone")
+        val PHONE_SENS = floatPreferencesKey("wake_sensitivity_phone")
         val EAR_WAKE_MIC = stringPreferencesKey("earphone_wake_mic")
         val RECOGNIZER_AUDIO = stringPreferencesKey("recognizer_audio")
         val SPEAK_EAR = booleanPreferencesKey("speak_text_earphone")
@@ -107,7 +108,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val PLACES = stringPreferencesKey("saved_places")
         val LISTENING = booleanPreferencesKey("listening_enabled")
         val VOICE_CHECK = booleanPreferencesKey("voice_check_enabled")
-        val REJECT_BELOW = floatPreferencesKey("speaker_reject_threshold")
+        val REJECT_BELOW = floatPreferencesKey("voice_reject_below") // not Eagle's "speaker_reject_threshold": another scale
         val WHISPER_DETECTION = booleanPreferencesKey("whisper_detection")
         val SPEAKING_VOICE = stringPreferencesKey("speaking_voice")
     }

@@ -8,8 +8,6 @@ build/
 /captures
 .externalNativeBuild
 .cxx
-# Never commit wake-word or key material by accident
+# Never commit key material by accident
 *.jks
 *.keystore
-# Picovoice .ppn files are licensed to your Picovoice account; add your own locally
-app/src/main/assets/keywords/*.ppn

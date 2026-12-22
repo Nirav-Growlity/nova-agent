@@ -87,6 +87,15 @@ class SpeakerScoringTest {
     }
 
     @Test
+    fun aRejectedVoiceIsNeverAWhisperMatch() {
+        // A stranger scores a little higher on the whispered print than on the normal one.
+        val s = SpeakerScoring.summarize(listOf(floatArrayOf(0.05f, 0.12f)))
+        val check = SpeakerScoring.decide(s, 0.3f, whisper = true, engine = "t")
+        assertFalse(check.accepted)
+        assertFalse(check.whisperProfile)
+    }
+
+    @Test
     fun lowQuantileIsTheMinimumForFewWindows() {
         assertEquals(0.1f, SpeakerScoring.lowQuantile(listOf(0.5f, 0.1f, 0.9f), 0.2f), 0f)
         // Ten windows: the 2nd lowest (nearest rank of 20 %).

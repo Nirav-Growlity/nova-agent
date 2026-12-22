@@ -14,14 +14,14 @@ android {
         versionCode = 9
         versionName = "0.7.0"
         // The Nord 6 (and every phone Nova targets) is arm64. Dropping the other ABIs keeps the
-        // native libraries of Porcupine, Eagle and sherpa-onnx/ONNX Runtime from tripling the APK.
+        // native libraries of sherpa-onnx and ONNX Runtime from tripling the APK.
         ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
         release {
             // Minify is off for now. If you turn it on, proguard-rules.pro already carries the
-            // keep rules the Anthropic SDK (Jackson + Kotlin reflection) and Porcupine (JNI) need.
+            // keep rules the Anthropic SDK (Jackson + Kotlin reflection) and sherpa-onnx (JNI) need.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -86,8 +86,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     implementation(libs.anthropic.java)
-    implementation(libs.porcupine.android)
-    implementation(libs.eagle.android)
     implementation(libs.sherpa.onnx)
 
     testImplementation(libs.junit)
