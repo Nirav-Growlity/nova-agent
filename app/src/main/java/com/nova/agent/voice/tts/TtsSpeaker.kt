@@ -1,6 +1,7 @@
 package com.nova.agent.voice.tts
 
 import android.media.AudioAttributes
+import android.os.SystemClock
 import com.nova.agent.audio.AudioFocusController
 import com.nova.agent.core.EventLog
 import java.util.concurrent.atomic.AtomicReference
@@ -26,7 +27,7 @@ class TtsSpeaker(
     private val picked: () -> SpeakingVoice,
     private val log: EventLog,
 ) {
-    val choice = VoiceChoice()
+    val choice = VoiceChoice(now = SystemClock::elapsedRealtime) // also counts while the phone sleeps
     private val current = AtomicReference<Job?>(null)
     val isSpeaking: Boolean get() = current.get() != null
 
@@ -73,8 +74,8 @@ class TtsSpeaker(
                 choice.worked()
                 return true
             } catch (e: NovaVoice.Interrupted) {
-                choice.trouble()
-                log.error("Speaking voice ${e.message}; using Android's voice" + if (choice.resting.value) " from now on" else "")
+                if (e.voiceFailed) choice.trouble()
+                log.error("Speaking voice ${e.message}; using Android's voice" + if (choice.resting.value) " for a while" else "")
                 rest = pieces.drop(e.next).joinToString(" ")
                 if (rest.isEmpty()) return true
             }

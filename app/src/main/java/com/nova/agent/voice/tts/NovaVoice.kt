@@ -37,8 +37,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class NovaVoice(private val models: NovaVoiceStore, private val scope: CoroutineScope, private val log: EventLog) {
 
-    /** Speech that couldn't be finished; [next] is the first piece that wasn't played. */
-    class Interrupted(val next: Int, message: String) : Exception(message)
+    /**
+     * Speech that couldn't be finished; [next] is the first piece that wasn't played. [voiceFailed]
+     * is false when the voice was fine and the sound output (say, earbuds going away) wasn't.
+     */
+    class Interrupted(val next: Int, message: String, val voiceFailed: Boolean = true) : Exception(message)
 
     private class Audio(val samples: FloatArray, val sampleRate: Int)
 
@@ -64,13 +67,14 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
 
     /**
      * Plays [pieces] in order, making the next while one plays. Returns when the last has been
-     * heard; cancel to cut the sound at once. Throws [Interrupted] when the voice fails or keeps
-     * the listener waiting longer than [MAX_WAIT_MS], so the caller can finish in another voice.
+     * heard; cancel to cut the sound at once. A slow phone only means a later start or a pause:
+     * the voice never changes for that. Throws [Interrupted] when the voice fails or is stuck
+     * ([STUCK_MS]), so the caller can finish in another voice.
      */
     suspend fun speak(pieces: List<String>, voice: SpeakingVoice, volume: Float, attributes: AudioAttributes) = coroutineScope {
         val start = System.nanoTime()
         // A stopped reply's last piece can't be interrupted; its time doesn't count against this one.
-        withTimeoutOrNull(MAX_WAIT_MS) { making?.join() }
+        withTimeoutOrNull(STUCK_MS) { making?.join(); true } ?: throw Interrupted(0, "is stuck")
         val ready = Channel<Audio>(capacity = 1)
         val maker = launch {
             try {
@@ -85,7 +89,7 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
         try {
             for (i in pieces.indices) {
                 // While earlier pieces still play, the listener isn't waiting yet.
-                val patience = MAX_WAIT_MS + (player?.unheardMs() ?: 0L)
+                val patience = STUCK_MS + (player?.unheardMs() ?: 0L)
                 val audio = try {
                     withTimeoutOrNull(patience) { ready.receive() }
                 } catch (e: Throwable) {
@@ -94,16 +98,16 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
                     player?.finish()
                     throw Interrupted(i, "failed: ${e.message}")
                 }
-                if (audio == null) { player?.finish(); throw Interrupted(i, "too slow to ${if (i == 0) "start" else "keep up"}") }
+                if (audio == null) { player?.finish(); throw Interrupted(i, "is stuck") }
                 val out = player ?: try {
                     Player(audio.sampleRate, volume, attributes).also { player = it }
                 } catch (e: RuntimeException) {
-                    throw Interrupted(i, "no audio output: ${e.message}")
+                    throw Interrupted(i, "no audio output: ${e.message}", voiceFailed = false)
                 }
                 if (i == 0) log.add(NovaEvent.Stage("tts first sound", (System.nanoTime() - start) / 1_000_000))
-                if (!out.play(audio.samples)) throw Interrupted(if (out.heardAnything()) i else 0, "audio output stalled")
+                if (!out.play(audio.samples)) throw Interrupted(if (out.heardAnything()) i else 0, "audio output stalled", voiceFailed = false)
             }
-            player?.let { if (!it.finish()) throw Interrupted(if (it.heardAnything()) pieces.size else 0, "audio output stalled") }
+            player?.let { if (!it.finish()) throw Interrupted(if (it.heardAnything()) pieces.size else 0, "audio output stalled", voiceFailed = false) }
         } finally {
             maker.cancel()
             player?.close()
@@ -259,8 +263,11 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
     }
 
     companion object {
-        /** Longest silence before another voice takes over, counted from when speech was due. */
-        const val MAX_WAIT_MS = 3_500L
+        /**
+         * Longer than any piece can take (6 s for the longest on a Nord 6 at two thirds of its
+         * speed), so this only catches a hang.
+         */
+        const val STUCK_MS = 30_000L
         private const val IDLE_MS = 3 * 60_000L
         private const val THREADS = 2
         private const val SPEED = 1.05f

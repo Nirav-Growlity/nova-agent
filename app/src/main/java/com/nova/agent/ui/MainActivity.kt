@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
         // is where it (re)starts, including after "tap to resume".
         // Location permission may have changed in Android settings: place triggers follow it.
         graph.rearmPlaces("resume")
+        // Notifications may just have been allowed: show the reminders that waited for that.
+        graph.scope.launch { graph.rearmReminders("resume") }
         val resumeRequested = intent?.action == ACTION_START_LISTENING
         intent?.action = null
         if (!micGranted()) return

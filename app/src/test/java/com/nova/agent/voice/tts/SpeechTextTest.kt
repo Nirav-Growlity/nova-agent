@@ -42,8 +42,21 @@ class SpeechTextTest {
             "and Amazon says the headphones you ordered last week have been delayed until Thursday because of the rain in Bengaluru"
         val pieces = SpeechText.split(long)
         assertTrue(pieces.toString(), pieces.size >= 2 && pieces.all { it.length <= SpeechText.MAX_CHARS })
-        assertTrue(pieces.first(), pieces.first().endsWith("minutes,"))
+        assertTrue(pieces.toString(), pieces.any { it.endsWith("minutes,") })
         assertEquals(long, pieces.joinToString(" "))
+    }
+
+    @Test fun `the first sound doesn't wait for a long sentence, counted as it is spoken`() {
+        val gold = "Today in Ahmedabad, 24 karat gold is about Rs 12,200 to 12,650 per gram, and 22 karat is about Rs 11,550 to 11,650 per gram."
+        val pieces = SpeechText.split(gold)
+        assertEquals("Today in Ahmedabad,", pieces.first())
+        assertEquals("24 karat gold is about Rs 12,200", pieces[1])
+        assertEquals(gold, pieces.joinToString(" "))
+        val plain = "Forecasts show dry and sunny weather all day tomorrow with a high around twenty eight degrees."
+        val first = SpeechText.split(plain).first()
+        assertEquals("Forecasts show dry and sunny weather all day tomorrow", first)
+        // A sum stays in one piece even when that makes the first one long.
+        assertEquals(1, SpeechText.split("You owe Rs. 1,250.50 to Rahul.").size)
     }
 
     @Test fun `text without spaces is still cut, never inside a surrogate pair`() {

@@ -7,27 +7,39 @@ import kotlinx.coroutines.flow.StateFlow
 enum class VoiceEngine { NOVA, ANDROID }
 
 /**
- * Decides between the downloaded voice and Android's, so Nova is never silent. Two replies in a
- * row where the downloaded voice failed or took too long to start rest it until [reset] (another
- * voice picked, the model downloaded again, or Nova restarted). Pure and unit-tested.
+ * Decides between the downloaded voice and Android's, so Nova is never silent. Only a voice that
+ * really fails counts, never a slow one. Two failed replies in a row rest it for [REST_MS], or until
+ * [reset] (another voice picked, a sample played). Pure and unit-tested.
  */
-class VoiceChoice {
+class VoiceChoice(private val now: () -> Long) {
     private var troubles = 0
+    private var restingSince = 0L
 
     private val _resting = MutableStateFlow(false)
     val resting: StateFlow<Boolean> = _resting
 
-    fun next(picked: SpeakingVoice, modelReady: Boolean): VoiceEngine =
-        if (picked.sid == null || !modelReady || _resting.value) VoiceEngine.ANDROID else VoiceEngine.NOVA
+    @Synchronized
+    fun next(picked: SpeakingVoice, modelReady: Boolean): VoiceEngine {
+        // One failure left before it rests again.
+        if (_resting.value && now() - restingSince >= REST_MS) count(MAX_TROUBLES - 1)
+        return if (picked.sid == null || !modelReady || _resting.value) VoiceEngine.ANDROID else VoiceEngine.NOVA
+    }
 
     fun worked() = count(0)
     fun trouble() = count(troubles + 1)
     fun reset() = count(0)
 
     @Synchronized
-    private fun count(n: Int) { troubles = n; _resting.value = n >= MAX_TROUBLES }
+    private fun count(n: Int) {
+        troubles = n
+        restingSince = now()
+        _resting.value = n >= MAX_TROUBLES
+    }
 
-    companion object { const val MAX_TROUBLES = 2 }
+    companion object {
+        const val MAX_TROUBLES = 2
+        const val REST_MS = 10 * 60_000L
+    }
 }
 
 /** The parts of [android.speech.tts.Voice] that matter for choosing one. */

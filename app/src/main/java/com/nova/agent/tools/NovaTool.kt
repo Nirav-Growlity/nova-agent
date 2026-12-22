@@ -42,10 +42,12 @@ data class ToolOutcome(
     val status: OutcomeStatus = OutcomeStatus.DONE,
     /** A plain sentence for the user when no Claude turn follows (Settings "Run now"). */
     val userSummary: String? = null,
+    /** The sites a web search looked at, for the chat. */
+    val sources: List<String> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean = other is ToolOutcome && text == other.text &&
         isError == other.isError && untrusted == other.untrusted && image.contentEquals(other.image) &&
-        status == other.status && userSummary == other.userSummary
+        status == other.status && userSummary == other.userSummary && sources == other.sources
     override fun hashCode(): Int =
         (((text.hashCode() * 31 + isError.hashCode()) * 31 + untrusted.hashCode()) * 31 + status.hashCode()) * 31 + userSummary.hashCode()
 }

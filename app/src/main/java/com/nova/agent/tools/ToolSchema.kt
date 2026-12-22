@@ -20,14 +20,18 @@ object ToolSchema {
     fun enum(name: String, description: String, values: List<String>) =
         Property(name, mapOf("type" to "string", "description" to description, "enum" to values))
 
-    fun tool(name: String, description: String, vararg properties: Property): Tool {
+    /**
+     * [strict]: Claude's input is guaranteed to fit the schema. A request may carry only a limited
+     * number of strict tools, so newer ones go without; every tool checks its input in plan() anyway.
+     */
+    fun tool(name: String, description: String, vararg properties: Property, strict: Boolean = true): Tool {
         val props = Tool.InputSchema.Properties.builder().apply {
             properties.forEach { putAdditionalProperty(it.name, JsonValue.from(it.schema)) }
         }.build()
         return Tool.builder()
             .name(name)
             .description(description)
-            .strict(true)
+            .strict(strict)
             .inputSchema(
                 Tool.InputSchema.builder()
                     .properties(props)

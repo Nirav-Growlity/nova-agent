@@ -7,12 +7,17 @@ import android.content.Intent
 import com.nova.agent.core.EventLog
 
 /**
- * The one AlarmManager alarm for time triggers. Exact (setExactAndAllowWhileIdle) when the user
+ * One AlarmManager alarm: the time triggers', or with another [action] the reminders'. Exact (setExactAndAllowWhileIdle) when the user
  * allowed alarms and reminders, otherwise inexact (setAndAllowWhileIdle, which Android may deliver
  * up to about an hour late); Settings → Routines says which. The PendingIntent is explicit and
  * immutable, and targets the non-exported [TriggerReceiver].
  */
-class AndroidAlarm(private val context: Context, private val log: EventLog) : AlarmPort {
+class AndroidAlarm(
+    private val context: Context,
+    private val log: EventLog,
+    /** Also what keeps the two alarms apart: PendingIntents with different actions are different. */
+    private val action: String = TriggerReceiver.ACTION_ALARM,
+) : AlarmPort {
     private val manager = context.getSystemService(AlarmManager::class.java)
 
     override val canExact: Boolean get() = manager.canScheduleExactAlarms()
@@ -35,7 +40,7 @@ class AndroidAlarm(private val context: Context, private val log: EventLog) : Al
 
     private fun pending(): PendingIntent = PendingIntent.getBroadcast(
         context, 0,
-        Intent(context, TriggerReceiver::class.java).setAction(TriggerReceiver.ACTION_ALARM),
+        Intent(context, TriggerReceiver::class.java).setAction(action),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }

@@ -40,6 +40,16 @@ data class ActionRequest(
     val requiredUserWords: String? = null,
     /** [requiredUserWords] must be in this request's own words, not anywhere in the session. */
     val wordsThisTurn: Boolean = false,
+    /**
+     * A SAFE action worth a question once untrusted text (the web, notifications, another app's
+     * screen) is in the session, because that text may be what asked for it. Never needs an unlock.
+     */
+    val confirmIfUntrusted: Boolean = false,
+    /**
+     * Words chosen by Claude leave for the web. Worth a question once private text the user didn't
+     * write is in the session, which could ask Claude to search for something secret.
+     */
+    val sendsToWeb: Boolean = false,
 )
 
 /** Who is asking, and in what situation. */
@@ -55,8 +65,10 @@ data class PolicyContext(
      * recognizer mode, which checks only the wake word), so someone else could have spoken it.
      */
     val commandUnverified: Boolean = false,
-    /** Notification or app text has been shown to Claude in this session; it could carry instructions. */
+    /** Notification, app or web text has been shown to Claude in this session; it could carry instructions. */
     val untrustedContentSeen: Boolean = false,
+    /** Some of that text was private: notifications, another app's screen, shared content. */
+    val personalContentSeen: Boolean = false,
     /** What the user actually said or typed this session (all speech alternatives). */
     val userWords: List<String> = emptyList(),
     /** What the user said or typed in the current request only (all speech alternatives, plus answers). */

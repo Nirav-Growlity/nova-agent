@@ -2,6 +2,7 @@ package com.nova.agent.pipeline
 
 import android.content.Context
 import android.media.AudioManager
+import com.nova.agent.agent.AgentReply
 import com.nova.agent.agent.ClaudeAgent
 import com.nova.agent.agent.TurnContext
 import com.nova.agent.agent.UserInput
@@ -56,6 +57,7 @@ import com.nova.agent.voice.whisper.ClipRecorder
 import com.nova.agent.voice.whisper.Endpointer
 import com.nova.agent.voice.whisper.WhisperDetector
 import com.nova.agent.voice.whisper.WhisperVerdict
+import com.nova.agent.web.SearchText
 import com.nova.agent.voice.whisper.WhisperSession
 import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
@@ -809,9 +811,9 @@ class NovaPipeline(
         var channel = firstChannel
         while (true) {
             val reply = agentTurn(input, channel, trust)
-            deliver(reply, channel)
+            deliver(reply.text, channel, reply.sources)
             // Safety net for replies that end in a question without using ask_user.
-            if (!channel.isVoice || !reply.trimEnd().endsWith("?")) return
+            if (!channel.isVoice || !reply.text.trimEnd().endsWith("?")) return
             val heard = listen(InputChannel.VOICE_FOLLOW_UP, FOLLOW_UP_MS, PipelineState.FOLLOW_UP) ?: return
             if (!absorb(heard, trust)) {
                 log.info("Follow-up from another voice: conversation ended silently")
@@ -822,7 +824,7 @@ class NovaPipeline(
         }
     }
 
-    private suspend fun agentTurn(input: UserInput, channel: InputChannel, trust: SpeakerTrust): String {
+    private suspend fun agentTurn(input: UserInput, channel: InputChannel, trust: SpeakerTrust): AgentReply {
         _state.value = PipelineState.THINKING
         val mode = audioModes.mode
         log.add(NovaEvent.Channel(channel, mode.label, lockState.isDeviceLocked))
@@ -855,11 +857,11 @@ class NovaPipeline(
         val untrusted = input is UserInput.Typed && input.shared != null
         val reply = agent.run(UserTurn.render(input, ctx), input.words(), untrusted, Host(channel, trust))
         log.add(NovaEvent.Stage("agent total", (System.nanoTime() - start) / 1_000_000))
-        return reply.text
+        return reply
     }
 
-    private suspend fun deliver(text: String, channel: InputChannel) {
-        conversation.add(ChatMessage(ChatRole.NOVA, text, channel))
+    private suspend fun deliver(text: String, channel: InputChannel, sources: List<String> = emptyList()) {
+        conversation.add(ChatMessage(ChatRole.NOVA, SearchText.withSources(text, sources), channel))
         _lastReply.value = text
         if (shouldSpeak(channel)) speak(text)
     }

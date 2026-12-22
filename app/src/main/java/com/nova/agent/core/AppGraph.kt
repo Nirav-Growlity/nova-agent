@@ -37,6 +37,10 @@ import com.nova.agent.routines.RoutineChecker
 import com.nova.agent.routines.triggers.AndroidAlarm
 import com.nova.agent.routines.triggers.AndroidFences
 import com.nova.agent.routines.triggers.FencePrefs
+import com.nova.agent.reminders.Reminder
+import com.nova.agent.reminders.ReminderPort
+import com.nova.agent.reminders.ReminderScheduler
+import com.nova.agent.reminders.ReminderStore
 import com.nova.agent.routines.triggers.FenceScheduler
 import com.nova.agent.routines.triggers.Locator
 import com.nova.agent.routines.triggers.PlacePinStore
@@ -44,6 +48,7 @@ import com.nova.agent.routines.triggers.PlacePins
 import com.nova.agent.routines.triggers.ReadyTokens
 import com.nova.agent.routines.triggers.TriggerFire
 import com.nova.agent.routines.triggers.TriggerPrefs
+import com.nova.agent.routines.triggers.TriggerReceiver
 import com.nova.agent.routines.triggers.TriggerScheduler
 import com.nova.agent.routines.triggers.UnattendedRun
 import com.nova.agent.routines.RoutineRunner
@@ -51,6 +56,8 @@ import com.nova.agent.routines.RoutineStore
 import com.nova.agent.routines.RunRoutineTool
 import com.nova.agent.tools.RecallTool
 import com.nova.agent.tools.RememberTool
+import com.nova.agent.tools.CancelReminderTool
+import com.nova.agent.tools.ListRemindersTool
 import com.nova.agent.tools.MediaControlTool
 import com.nova.agent.tools.OpenAppTool
 import com.nova.agent.tools.PlayMusicTool
@@ -58,11 +65,17 @@ import com.nova.agent.tools.ReadNotificationsTool
 import com.nova.agent.tools.RememberCorrectionTool
 import com.nova.agent.tools.SendSmsTool
 import com.nova.agent.tools.SendWhatsAppTool
+import com.nova.agent.tools.ReminderDesk
 import com.nova.agent.tools.SetAlarmTool
+import com.nova.agent.tools.SetReminderTool
 import com.nova.agent.tools.SetTimerTool
+import com.nova.agent.tools.SetVolumeTool
 import com.nova.agent.tools.StartNavigationTool
 import com.nova.agent.tools.ToolRegistry
+import com.nova.agent.tools.TorchTool
 import com.nova.agent.tools.UseAppTool
+import com.nova.agent.tools.WebSearchTool
+import com.nova.agent.web.WebSearch
 import com.nova.agent.voice.speaker.SpeakerModel
 import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
@@ -83,6 +96,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -145,6 +159,47 @@ class AppGraph(context: Context) {
         accessibility = accessibility,
     )
 
+    val reminderStore = ReminderStore(app.filesDir, scope, log)
+    private val reminderAlarm = AndroidAlarm(app, log, TriggerReceiver.ACTION_REMINDER)
+    val reminders = ReminderScheduler(
+        port = object : ReminderPort {
+            override suspend fun load(): List<Reminder>? {
+                reminderStore.awaitLoaded()
+                return if (reminderStore.isReadable) reminderStore.all.value else null
+            }
+            override suspend fun remove(ids: Set<String>) = reminderStore.remove(ids)
+        },
+        alarm = reminderAlarm,
+        show = notifications::postReminder,
+        clock = System::currentTimeMillis,
+        zone = ZoneId::systemDefault,
+        log = log,
+    )
+
+    /** Sets the reminder alarm again and shows what is due; returns when done. */
+    suspend fun rearmReminders(reason: String) {
+        try {
+            reminders.rearm(reason)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            log.error("REMINDER re-arm failed (${e.javaClass.simpleName})")
+        }
+    }
+
+    private val reminderDesk = object : ReminderDesk {
+        override suspend fun all(): List<Reminder> {
+            reminderStore.awaitLoaded()
+            check(reminderStore.isReadable) { "the reminders can't be read right now; restart Nova and try again" }
+            return reminderStore.all.value
+        }
+        override suspend fun add(reminder: Reminder) = reminderStore.add(reminder)
+        override suspend fun remove(id: String) = reminderStore.remove(setOf(id))
+        override suspend fun arm() = reminders.rearm("reminder change")
+        override val visible get() = notifications.canShowReminders
+        override val exact get() = reminderAlarm.canExact
+        override fun now(): LocalDateTime = LocalDateTime.now()
+    }
+
     /** Fixed order: the tools block is part of the cached prompt prefix. */
     val tools: ToolRegistry = ToolRegistry(
         listOf(
@@ -171,6 +226,12 @@ class AppGraph(context: Context) {
                 check = { r -> routineChecker.check(r, routineChecker.env()) },
                 save = { r -> routineChecker.save(r) },
             ),
+            SetReminderTool(reminderDesk),
+            ListRemindersTool(reminderDesk),
+            CancelReminderTool(reminderDesk),
+            TorchTool(app),
+            SetVolumeTool(app),
+            WebSearchTool(WebSearch(log = log::info), enabled = { settings.current.liveAnswers }),
         )
     )
     val pins = PlacePinStore(app.filesDir, scope, log)
@@ -337,6 +398,15 @@ class AppGraph(context: Context) {
                     log.error("TRIGGER re-arm failed (${e.javaClass.simpleName})")
                 }
                 reason = "routine change"
+            }
+        }
+        // The same for reminders: at app start (also shows what came due meanwhile) and on every change.
+        scope.launch {
+            reminderStore.awaitLoaded()
+            var reason = "app start"
+            reminderStore.all.collect {
+                rearmReminders(reason)
+                reason = "reminder change"
             }
         }
         // Place triggers follow routines, memory (a place forgotten or moved) and pins.
