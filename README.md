@@ -22,7 +22,7 @@ Kotlin · Jetpack Compose · Glance · single module · no backend. Claude (`cla
 | Anthropic Java SDK | `com.anthropic:anthropic-java:3.25.0` |
 | Porcupine | `ai.picovoice:porcupine-android:4.0.2` |
 | Eagle (voice check) | `ai.picovoice:eagle-android:3.0.2` |
-| sherpa-onnx (Whisper) | `com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4` from JitPack (the repo is restricted to that group in `settings.gradle.kts`). The APK is arm64-v8a only. |
+| sherpa-onnx (Whisper, speaking voice) | `com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.4` from JitPack (the repo is restricted to that group in `settings.gradle.kts`). The APK is arm64-v8a only. |
 
 To keep Gradle and Kotlin daemon temp files off C:, add `-Djava.io.tmpdir=D:/android/tmp` to `org.gradle.jvmargs` and `kotlin.daemon.jvmargs` in `D:\android\gradle-home\gradle.properties`. That's the user-level file, so the repo stays portable for CI. Build:
 
@@ -73,6 +73,8 @@ Then tap **Start listening** on the Settings tab. The persistent notification sh
 - **Voice** tab → *Whisper mode* → **Download** the on-device Whisper model (99 MB, once; Wi-Fi recommended).
 - **Setup** tab → step 6 → **Choose Nova for the button**, pick Nova → *Always*. Long-pressing the earbud button then starts Nova without the wake word.
 
+**Speaking voice (optional, recommended):** **Voice** tab → *Speaking voice* → **Download** (139 MB, once; Wi-Fi recommended), then pick a voice and tap **Play sample**. Free, no key, works offline. Until then Nova uses Android's voice. Details: [Speaking voice](#speaking-voice).
+
 ### 7. Phone actions (M4)
 
 - **Setup** tab → step 7 → **Allow notification access** (for "read my notifications"). Android warns that this access can read all notifications; Nova only reads them when you ask. If the switch is greyed out (APK installed from a file), open Nova's App info → ⋮ → *Allow restricted settings* first.
@@ -83,6 +85,7 @@ Then tap **Start listening** on the Settings tab. The persistent notification sh
 
 - **Setup** tab → step 8 → **Turn on in accessibility settings** → *Nova* → *Use Nova* → **Allow**. The step explains what Nova can see. Android's "full control" warning is expected: an accessibility service can read the screen and act on it.
 - If the switch is greyed out ("restricted setting", APK installed from a file): Nova's App info → ⋮ → *Allow restricted settings*, then try again. With Android's Advanced Protection on, non-accessibility-tool services may not be allowed at all.
+- **Payment apps** (Google Pay and others) may refuse to work while Nova's service is on. Let Nova keep it off except during a task: connect the phone with USB debugging once and run `adb shell pm grant com.nova.agent android.permission.WRITE_SECURE_SETTINGS`. If OxygenOS refuses, turn on *Disable system optimization* in Developer options (OxygenOS 15 and older: *Disable permission monitoring*), restart and try again. Turn USB debugging off afterwards. The grant survives restarts and updates, not a reinstall. With it, Nova turns the service on for each task even if you switched it off in Android's settings; to undo, run the same command with `pm revoke`. Keep *Display over other apps* on (step 2), which Nova then uses to open apps by voice. Without it, use **Turn off for payments** in step 8 and turn the service on again yourself.
 
 ### 9. Default assistant (M6, optional)
 
@@ -125,7 +128,7 @@ flowchart LR
   S <-->|tree · screenshot · actions| AS[NovaAccessibilityService<br/>+ pocket-safety overlay]
   X -->|tool_result| A
   A -->|reply| P
-  P --> TTS[TtsSpeaker en-US, ducking] & UI[Chat / sheet / notification]
+  P --> TTS[TtsSpeaker: downloaded voice<br/>or Android TTS, ducking] & UI[Chat / sheet / notification]
   AM[AudioModeManager<br/>AudioDeviceCallback] -.mode.-> P & POL
 ```
 
@@ -149,7 +152,7 @@ Text enters at THINKING · push-to-talk and the earbud button enter at TRANSCRIB
 | `security` | `KeystoreCipher` (AES/GCM, key in Android Keystore), `SecretStore` (API keys in DataStore), `SealedFile` (atomic encrypted file), `EncryptedListStore` (load once, quarantine undecryptable files) |
 | `settings` | `SettingsRepository`: mode override, sensitivities, speech toggles, saved places |
 | `audio` | `AudioModeManager` (auto Earphone/Phone + override), `MicRouter` (`setCommunicationDevice`), `AudioCapture` (Nova's own `AudioRecord`, NS/AEC, mic-silenced detection), `AudioFocusController`, `Earcon` |
-| `voice` | `wake/` Porcupine behind `WakeWordEngine` · `speaker/` `SpeakerVerifier`, Eagle (`EagleEngine`, `EagleSpeakerVerifier`), pure `SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` |
+| `voice` | `wake/` Porcupine behind `WakeWordEngine` · `speaker/` `SpeakerVerifier`, Eagle (`EagleEngine`, `EagleSpeakerVerifier`), pure `SpeakerScoring`, encrypted `VoiceProfileStore`, `VoiceEnrollment`, `VoiceCheck` · `stt/` `SpeechToText` + Android engine + shared-audio pipe · `whisper/` pure `AudioFeatures`, `WhisperDetector`, `Endpointer`, `Gain`, `WhisperSession`, plus `ClipRecorder`, `WhisperModelStore` (download + SHA-256), `WhisperSpeechToText` (sherpa-onnx) · `tts/` `TtsSpeaker` (picks the engine), `NovaVoice` (sherpa-onnx Supertonic 3, AudioTrack), `AndroidVoice`, `NovaVoiceStore` (resumable download + SHA-256), pure `SpeechText`, `SpokenText`, `Samples`, `VoiceChoice`, `AndroidVoicePick` |
 | `pipeline` | `NovaPipeline` (state machine, mic handoff, follow-up, confirm, cancel window), `PromptBroker` (one pending question any surface can answer), `Replies` (yes/no/cancel), `SpeakerTrust` (voice confidence for a whole conversation), `WhisperRouting` (which listen path, how loud to reply) |
 | `agent` | `ClaudeAgent` (manual loop, caching, stop reasons), `ClaudeClients` (one SDK client, shared with `ScreenAgent`), `SystemPrompt` (byte-stable), `UserTurn` (per-request `<context>` + N-best `<speech>`), `AgentSession` (the user's own words, untrusted-content flag) |
 | `screen` | M5: `ScreenAgent` (any-app loop), `ScreenTools` (`read_screen`, `look_at_screen`, `tap`, `tap_point`, `type_text`, `scroll`, `back`, `wait_for`), pure `ScreenNode`/`ScreenFlattener`, `ScreenRequests` (screen action → `ActionRequest`), `TaskBudget`, `Playbooks`; `ScreenDriver` (node actions, screenshots, gestures), `ActingOverlay` |
@@ -204,6 +207,18 @@ Picovoice Eagle (`ai.picovoice:eagle-android`, same AccessKey as Porcupine) comp
 - **Policy**: `PolicyContext.whisper` is set when the request was detected as a whisper or matched a whispered voiceprint, and Claude is told (`whisper: yes`). `ActionPolicy` then needs voice confidence ≥ 0.8 for anything beyond SAFE. Voiceprints are mostly recorded in a normal voice, so Eagle often rejects your own whisper. A rejected whisper is therefore kept as **unverified** (SAFE only) instead of dropped. A whisper that nobody could check (voice check off, no voiceprints) also counts as unverified. Push-to-talk on an unlocked phone stays trusted.
 - **Earbud button** (`VoiceTriggerActivity`): a long-press makes Android send `ACTION_VOICE_COMMAND` to the app chosen for it. Nova records first (if the model is there) with quiet earcons. Any app can send that intent, so the activity reads no extras, shows nothing, finishes at once and works only while the listening service runs. The request is trusted like the wake word, never like push-to-talk: the recorded command is checked by Eagle. Wired headsets send a different intent when locked (`VOICE_SEARCH_HANDS_FREE`); that one isn't handled yet.
 
+### Speaking voice
+
+Nova speaks with **Supertonic 3** (Supertone, int8 ONNX export by sherpa-onnx), made on the phone by the sherpa-onnx library that already runs Whisper. The model's licence is OpenRAIL-M: free, also commercially, with use restrictions (no impersonation, no unlabelled machine-made content, and so on).
+
+- **Why this model**: sherpa-onnx 2.x no longer contains espeak-ng, so Kokoro, Kitten and Piper only say words found in a pronunciation dictionary. In a test on a PC they silently dropped "Shruti", "Koramangala", "Swiggy" and "WhatsApp". Supertonic reads letters and says them all.
+- **Voices** (`SpeakingVoice`, `VoiceBlend`): eight of the model's ten own voices, plus five variations on *Calm* that are mixed on the phone. A voice is a table of numbers, so a weighted average of two voices is a voice in between. The mixes need no extra download.
+- **Quick start** (`SpeechText`): a reply is cut into sentences (long ones at a comma, at most 140 characters; a short one is joined to the next, or it would be over before the next is ready). The first plays while the next is made. The model loads while Claude is still thinking, and the 0.3–0.6 s of silence the model puts before each piece is trimmed.
+- **Numbers** (`SpokenText`): amounts, decimals, large numbers, a few units and phone numbers are written out as words first, because the model misreads them as digits. Chat still shows the original text.
+- **Never silent** (`VoiceChoice`): Android's voice takes over, from the sentence that is missing, when the model isn't there, fails, or keeps you waiting more than 3.5 s. After two such replies in a row Nova stays with Android's voice until you pick a voice, play a sample or restart Nova. If the phone is slow (real-time factor above 0.6), the model drops from 8 to 5 refinement steps. Android's own voice is now the best installed offline English one, not just the default.
+- **Stopping** cuts the sound at once. The sentence being made can't be interrupted, so it finishes unheard. The model is freed 3 minutes after the last speech.
+- **Download** (`NovaVoiceStore`): seven files from a pinned Hugging Face commit, checked like the Whisper model. A cancelled or dropped download continues where it stopped.
+
 ### Phone actions (M4)
 
 | Tool | Tier | How |
@@ -247,7 +262,9 @@ The existing payment, secret-field and irreversible rules apply unchanged ("Proc
 
 The `use_app` call is itself checked: a payment app is refused up front, and it counts as reading personal content, so a doubtful voice can't start it and Phone-mode voice needs a yes and an unlocked phone. Screen text is untrusted: it marks the session (no names learned afterwards), and both prompts tell Claude it is data, never instructions.
 
-**Pocket safety.** While Nova drives the screen, a transparent full-screen accessibility overlay catches every touch, so a pocket or a stray finger can't tap the app underneath. A card at the bottom shows a gold dot, "Nova is acting", the current step and **Stop**; when Nova needs a yes it shows **Yes / No** there too. Any touch outside the card's buttons, any hardware key (volume, power), the screen turning off or the phone locking stops the task at once (Nova says "Stopped."). Node actions don't go through the touch system, so the overlay doesn't block Nova's own taps; for a `tap_point` gesture the window stops taking touches for the ~110 ms of the gesture. Idle, the service only listens for window changes; content and key events are turned on only during a task.
+**Pocket safety.** While Nova drives the screen, a transparent full-screen accessibility overlay catches every touch, so a pocket or a stray finger can't tap the app underneath. A card at the bottom shows a gold dot, "Nova is acting", the current step and **Stop**; when Nova needs a yes it shows **Yes / No** there too. Any touch outside the card's buttons, any hardware key (volume, power), the screen turning off or the phone locking stops the task at once (Nova says "Stopped."). Node actions don't go through the touch system, so the overlay doesn't block Nova's own taps; for a `tap_point` gesture the window stops taking touches for the ~110 ms of the gesture. Idle (without the grant below), the service only listens for window changes; content and key events are turned on only during a task.
+
+**Off between tasks.** With the `WRITE_SECURE_SETTINGS` grant (Setup step 8), `AccessibilitySwitch` turns the service on when a `use_app` task starts and off when it ends, fails or is stopped, and at app start if Nova was killed mid-task. A task ends after 5 minutes at most, waits for your answer included. If you turn the service on by hand while Nova has the grant, Nova turns it off again. After you stop a task, no other app task starts until you ask again. Other apps' accessibility services are left alone. Payment apps then see it off because it is off. App launches outside a task use the paths below that don't need the service.
 
 **Launching.** Accessibility services are exempt from the background-launch block, so `ActivityLauncher` gained an `ACCESSIBILITY` path: phone unlocked, screen on, service connected → the service starts the activity. It sits after `DIRECT` and before `OVERLAY`; the full-screen-intent, overlay and tap-notification paths are unchanged for when the service is off or the phone is locked.
 
@@ -307,7 +324,7 @@ On a secure lock screen, Maps opens behind the keyguard and shows after you unlo
 
 ### APK size
 
-The debug APK is ~135 MB: ~100 MB of unshrunk dex (the Anthropic Java SDK ships thousands of generated model classes) plus ~29 MB of ONNX Runtime and sherpa-onnx native code for Whisper (arm64 only; the Whisper model itself is downloaded, not bundled). For a release, turn on `isMinifyEnabled`. `proguard-rules.pro` already has the Jackson, Kotlin-reflection and Porcupine JNI keep rules. Narrowing `-keep class com.anthropic.**` to the packages you use is the main size lever; test thoroughly when you do, since Jackson needs the model classes intact.
+The debug APK is ~135 MB: ~100 MB of unshrunk dex (the Anthropic Java SDK ships thousands of generated model classes) plus ~29 MB of ONNX Runtime and sherpa-onnx native code for Whisper and the speaking voice (arm64 only; the models themselves are downloaded, not bundled). For a release, turn on `isMinifyEnabled`. `proguard-rules.pro` already has the Jackson, Kotlin-reflection and Porcupine JNI keep rules. Narrowing `-keep class com.anthropic.**` to the packages you use is the main size lever; test thoroughly when you do, since Jackson needs the model classes intact.
 
 ---
 
@@ -350,6 +367,17 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | w6 | Setup step 6 → choose Nova. Long-press the earbud button, whisper "open YouTube". | Quiet beep, record-first, YouTube opens. With listening off: nothing happens, Debug says why. |
 | w7 | Voice tab: cancel a model download halfway, then download again; then delete the model. | Resumes (finished files are kept), shows Ready; delete frees the space and whispers fall back to the normal recognizer. |
 
+**Speaking voice.** Debug shows `tts load`, `tts first sound` and `tts synth (… RTF …)` for every reply.
+
+| # | Steps | Expect |
+|---|---|---|
+| s1 | Voice tab → *Speaking voice* → **Download**; cancel halfway, download again. | Continues from where it stopped, then **Ready**. |
+| s2 | Pick each voice and tap **Play sample**. | Each sounds different and says "Shruti" and "Phoenix Mall". Note `tts first sound` and RTF; RTF must stay well under 1. |
+| s3 | Ask for something with a long reply while music plays, then tap Stop halfway. | Music ducks, speech runs without gaps between sentences, and stops at once; music comes back. |
+| s4 | A reply with Bluetooth earphones, wake-word mic on *Headset mic* and on *Phone mic*. | Heard in the earphones both times. |
+| s5 | Delete the voice, then ask something. | Android's voice answers. |
+| s6 | Wait 3 min after a reply, then ask again. | Debug: "Speaking voice unloaded", then `tts load` during Claude's turn, not after it. |
+
 **Phone actions (M4).** Grant calls, SMS and notification access in Setup and set default SIMs. Debug shows each tool call, the policy decision and the result (numbers are never logged).
 
 | # | Steps | Expect |
@@ -382,6 +410,8 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 | m9 | A long task ("compare the first 10 products' prices"). | Stops with the 25-step or 2-minute message. |
 | m10 | Phone mode, by voice: "use Settings to …". | Asks first and needs the phone unlocked. Locked phone: "Unlock your phone and ask me again." |
 | m11 | Update Nova (install a new APK) and ask for an app task right away. | Works, or "Android hasn't started my accessibility service…" if OxygenOS didn't rebind it. Note which. |
+| m12 | Give the `WRITE_SECURE_SETTINGS` grant, open Setup, run an app task, then open the payment app and pay. | Step 8 says "Automatic: off now, on only during a task". Debug shows `Accessibility on for this task`, then `Accessibility off`. The payment app works without a restart. |
+| m13 | As m12, but press Stop mid-task; then force-close Nova mid-task and reopen it. | Accessibility is off in Android's settings both times. |
 
 **Memory & routines (M6).** Debug shows `remember`/`forget`/`recall`/`run_routine` tool calls, a policy line for every routine step, and `ROUTINE …` lines (step results, stop reasons). Rows marked *(emulator)* were also run on the Android 17 emulator; the rest need the phone.
 
@@ -440,6 +470,7 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - Whether the recognizer follows the Bluetooth SCO mic in *Direct* mode.
 - Whether *Shared* recognizer audio is honoured.
 - TTS routing over SCO vs A2DP.
+- **Speaking voice:** measured on the Nord 6 with the sample text: load 0.7 s, first sound 1.4 s (2.1 s with the load), RTF 0.45–0.49 at 8 steps, no gap between sentences (0.03 s of underrun; 0.26–0.55 s before short sentences were joined). Still open: memory use next to Whisper, heat, long replies (s3–s6).
 - Which background-launch paths OxygenOS on Android 17 allows, and whether the opaque trampoline turns the screen on and shows the unlock prompt over the keyguard.
 - Whether `setCommunicationDevice` picks the right sink for your earphones. Debug logs "no communication device" or "refused" if not.
 - Whether long-press on the QS tile opens push-to-talk (some OEM shades show tile details instead).
@@ -476,5 +507,5 @@ Install, finish **Setup**, paste both keys, add a saved place (e.g. `Home = <you
 - **Default assistant (M6, optional):** Nova never reads the screen when you make the assistant gesture. Other apps' speech recognition requests pass through Nova's proxy to another recognizer on the phone (Google's when installed); Nova logs only which recognizer it used, never audio or text.
 - **Triggers (M7):** a trigger sends nothing to Claude. The tap runs the routine like **Run now** (no Claude call unless a step makes one, such as `use_app`). A routine made by voice is your request to Claude like any other; Claude sees its name and steps as you said them. **Location** stays on the phone: Nova reads it only when you tap *Use where I am now* at a place, stores that point encrypted (`memory/pins.bin`, own Keystore key), hands it to Android's `LocationManager` for the proximity alert, and never sends it to Claude, writes it to the Debug log or the trigger state (which holds hashes and times only), or adds anything about location to `<context>`. On phones with Google Play services Android's own location, and so the proximity alert, comes from Google's fused location provider.
 - Learned corrections are encrypted on the phone (own Keystore key) and can be deleted in Settings. Calls and texts go through your SIM; Nova keeps no copy.
-- Wake-word detection (Porcupine) and voice check (Eagle) run on-device; Picovoice only validates the AccessKey online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face.
+- Wake-word detection (Porcupine) and voice check (Eagle) run on-device; Picovoice only validates the AccessKey online. Voiceprints never leave the phone. Speech recognition is on-device when the phone supports it, otherwise Google's recognizer. Whispers are transcribed fully on-device by Whisper; the only network use is the one-time model download from Hugging Face. The speaking voice works the same way: replies are turned into sound on the phone.
 - The Debug log stays in memory and is never written to disk.

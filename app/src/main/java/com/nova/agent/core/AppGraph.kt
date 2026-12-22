@@ -20,6 +20,8 @@ import com.nova.agent.pipeline.NovaPipeline
 import com.nova.agent.policy.ActionPolicy
 import com.nova.agent.screen.ScreenAgent
 import com.nova.agent.security.SecretStore
+import com.nova.agent.service.AccessibilitySwitch
+import com.nova.agent.service.AndroidAccessibilityPort
 import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.service.NovaNotifications
 import com.nova.agent.settings.SettingsRepository
@@ -68,6 +70,10 @@ import com.nova.agent.voice.speaker.VoiceEnrollment
 import com.nova.agent.voice.speaker.VoiceMic
 import com.nova.agent.voice.speaker.VoiceProfileStore
 import com.nova.agent.voice.stt.AndroidSpeechToText
+import com.nova.agent.voice.tts.AndroidVoice
+import com.nova.agent.voice.tts.NovaVoice
+import com.nova.agent.voice.tts.NovaVoiceModel
+import com.nova.agent.voice.tts.NovaVoiceStore
 import com.nova.agent.voice.tts.TtsSpeaker
 import com.nova.agent.voice.whisper.WhisperModelStore
 import com.nova.agent.voice.whisper.WhisperSpeechToText
@@ -76,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.ZoneId
 
 /**
@@ -99,7 +106,9 @@ class AppGraph(context: Context) {
     val audioModes = AudioModeManager(app, settings, scope, log)
     val micRouter = MicRouter(app, log)
     val audioFocus = AudioFocusController(app)
-    val tts = TtsSpeaker(app, audioFocus, log)
+    val voiceModel = NovaVoiceStore(File(app.noBackupFilesDir, "models/${NovaVoiceModel.folder}"), scope, log)
+    val novaVoice = NovaVoice(voiceModel, scope, log)
+    val tts = TtsSpeaker(audioFocus, novaVoice, AndroidVoice(app, log), { voiceModel.isReady }, { settings.current.speakingVoice }, log)
 
     val installedApps = InstalledApps(app)
     val contacts = ContactsSource(app)
@@ -117,6 +126,13 @@ class AppGraph(context: Context) {
     val claude = ClaudeClients(secrets)
     private val openApp = OpenAppTool(installedApps, launcher)
     private val askUser = AskUserTool()
+    /** Nova's accessibility service, on only during a use_app task once the user allowed that. */
+    val accessibility = AccessibilitySwitch(
+        port = AndroidAccessibilityPort(app),
+        component = NovaAccessibilityService.component(app).flattenToString(),
+        instance = NovaAccessibilityService.instance,
+        log = log,
+    )
     private val screenAgent = ScreenAgent(
         clients = claude,
         policy = policy,
@@ -126,7 +142,7 @@ class AppGraph(context: Context) {
         conversation = conversation,
         sharedTools = listOf(openApp, askUser),
         prompts = { pipeline.prompts },
-        serviceEnabled = { NovaAccessibilityService.isEnabled(app) },
+        accessibility = accessibility,
     )
 
     /** Fixed order: the tools block is part of the cached prompt prefix. */
@@ -306,6 +322,8 @@ class AppGraph(context: Context) {
     )
 
     init {
+        // Nova was killed mid-task: don't leave accessibility on.
+        scope.launch { accessibility.turnOffIfIdle() }
         // App start, then every routine change (save, edit, delete): re-arm. The first value is the
         // loaded list, which also re-arms after a force-stop cleared the alarm.
         scope.launch {

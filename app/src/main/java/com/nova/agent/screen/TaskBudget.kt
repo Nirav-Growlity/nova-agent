@@ -20,6 +20,10 @@ class TaskBudget(
             "That took longer than ${seconds / 60} minutes, so I stopped. Check the screen to see how far I got.",
             "time limit (${seconds}s)",
         )
+        class Total(minutes: Long) : Exceeded(
+            "I waited more than $minutes minutes in all, so I stopped. Check the screen to see how far I got.",
+            "total limit ($minutes min, waits included)",
+        )
     }
 
     var steps = 0
@@ -66,5 +70,7 @@ class TaskBudget(
     companion object {
         const val MAX_STEPS = 25
         const val MAX_MILLIS = 2 * 60_000L
+        /** Hard limit with waits for the user included: accessibility is on all this time. */
+        const val MAX_TOTAL_MINUTES = 5L
     }
 }

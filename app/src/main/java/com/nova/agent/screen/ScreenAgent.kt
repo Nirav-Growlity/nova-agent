@@ -25,6 +25,7 @@ import com.nova.agent.exec.ActionExecutor
 import com.nova.agent.exec.InteractionHost
 import com.nova.agent.pipeline.PromptBroker
 import com.nova.agent.policy.ActionPolicy
+import com.nova.agent.service.AccessibilitySwitch
 import com.nova.agent.service.NovaAccessibilityService
 import com.nova.agent.tools.ActionScope
 import com.nova.agent.tools.NovaTool
@@ -36,7 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -62,35 +62,59 @@ class ScreenAgent(
     /** open_app and ask_user, shared with the main agent. */
     private val sharedTools: List<NovaTool>,
     private val prompts: () -> PromptBroker,
-    /** Turned on in Android's settings (it may not have connected yet). */
-    private val serviceEnabled: () -> Boolean,
+    private val accessibility: AccessibilitySwitch<NovaAccessibilityService>,
 ) {
     private val systemBlocks = listOf(
         TextBlockParam.builder().text(ScreenPrompt.TEXT).cacheControl(CacheControlEphemeral.builder().build()).build()
     )
 
     suspend fun run(app: LaunchableApp?, task: String, scope: ActionScope): ToolOutcome {
-        // Right after Nova is updated or restarted, Android takes a moment to reconnect the service.
-        val service = NovaAccessibilityService.instance.value
-            ?: (if (serviceEnabled()) withTimeoutOrNull(CONNECT_WAIT_MS) { NovaAccessibilityService.instance.first { it != null } } else null)
-            ?: return ToolOutcome(
-                if (serviceEnabled()) {
-                    "Not done: Nova's accessibility service is turned on but Android hasn't connected it. Tell the user: " +
-                        "\"Android hasn't started my accessibility service. Turn Nova off and on again in accessibility settings.\""
-                } else {
-                    "Not done: Nova's accessibility service is off, so it can't use other apps. Tell the user: " +
-                        "\"Turn on Nova in the Setup tab, step 8, and I can do that.\""
-                },
-                isError = true,
-            )
-        if (!lockState.isScreenOn || lockState.isKeyguardShowing) {
+        if (!accessibility.isEnabled && !accessibility.isAutomatic) {
             return ToolOutcome(
-                "Not done: using an app needs the phone unlocked with the screen on. Tell the user: \"Unlock your phone and ask me again.\"",
+                "Not done: Nova's accessibility service is off, so it can't use other apps. Tell the user: " +
+                    "\"Turn on Nova in the Setup tab, step 8, and I can do that.\"",
                 isError = true,
             )
         }
+        if (scope.session.stoppedByUser) {
+            return ToolOutcome(
+                "Skipped: the user already stopped Nova. Tell the user \"Stopped.\" and don't try again.",
+                isError = true,
+                status = OutcomeStatus.CANCELLED,
+            )
+        }
+        lockedOutcome()?.let { return it }
         val anthropic = clients.get() ?: return ToolOutcome("No Claude API key.", isError = true)
+        // On only for this task when the user allowed that, so payment apps work the rest of the time.
+        return accessibility.withService { service ->
+            // Checked again: turning the service on can take a few seconds.
+            if (service != null) {
+                lockedOutcome()
+                    ?: withTimeoutOrNull(TaskBudget.MAX_TOTAL_MINUTES * 60_000) { drive(anthropic, service, app, task, scope) }
+                    ?: limitReached(TaskBudget.Exceeded.Total(TaskBudget.MAX_TOTAL_MINUTES))
+            }
+            else ToolOutcome(
+                "Not done: Android didn't turn on or connect Nova's accessibility service. Tell the user: " +
+                    "\"Android hasn't started my accessibility service. Try again, or check Setup, step 8.\"",
+                isError = true,
+            )
+        }
+    }
 
+    private fun lockedOutcome(): ToolOutcome? =
+        if (lockState.isScreenOn && !lockState.isKeyguardShowing) null
+        else ToolOutcome(
+            "Not done: using an app needs the phone unlocked with the screen on. Tell the user: \"Unlock your phone and ask me again.\"",
+            isError = true,
+        )
+
+    private suspend fun drive(
+        anthropic: AnthropicClient,
+        service: NovaAccessibilityService,
+        app: LaunchableApp?,
+        task: String,
+        scope: ActionScope,
+    ): ToolOutcome {
         var stopReason: String? = null
         var result: ToolOutcome? = null
         withContext(Dispatchers.Main) {
@@ -100,6 +124,7 @@ class ScreenAgent(
                     // A touch after the task finished (before the overlay is gone) isn't a stop.
                     if (stopReason == null && result == null) {
                         stopReason = why
+                        scope.session.markStoppedByUser() // here, so the overall time limit can't hide it
                         log.info("SCREEN stopped: $why")
                         job.cancel()
                     }
@@ -151,6 +176,8 @@ class ScreenAgent(
         val host = BudgetedHost(scope.host, budget)
         log.info("SCREEN task: $task${app?.let { " (in ${it.label})" }.orEmpty()}")
 
+        // Some apps (browsers, Flutter) only start describing their screen once a service is on.
+        if (accessibility.isAutomatic) screen.driver.settle()
         if (app != null && screen.driver.snapshot().packageName != app.packageName) {
             overlay.setStatus("Opening ${app.label}")
             val opened = executor.run("open_app", mapOf("app_name" to app.label), host, scope.session)
@@ -303,7 +330,6 @@ class ScreenAgent(
         const val MAX_TOKENS = 1024L
         const val WATCH_MS = 500L
         const val APP_START_MS = 5_000L
-        const val CONNECT_WAIT_MS = 3_000L
         /** Both ActionExecutor's policy refusals and the read gate start with this. */
         const val REFUSED_MARK = "REFUSED by the phone's safety policy"
     }

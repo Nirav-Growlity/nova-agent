@@ -507,6 +507,7 @@ class NovaPipeline(
     /** [heldForWake]: the caller took the lock for a wake word (its capture may stay open). */
     private suspend fun runExclusive(locked: Boolean, keepMic: Boolean = false, heldForWake: Boolean = locked, block: suspend () -> Unit) {
         if (!locked) interaction.lock()
+        tts.stop() // a voice sample from the Voice tab would be heard as the command
         conversationWhispered = false
         try {
             // SHARED recognizer audio or record-first after a wake word: keep the mic open so the
@@ -805,6 +806,7 @@ class NovaPipeline(
             quietHoursNow = quietHoursNow(),
             routines = routines.routines().map { it.name },
         )
+        if (shouldSpeak(channel)) tts.warmUp() // loads while Claude thinks
         val start = System.nanoTime()
         val untrusted = input is UserInput.Typed && input.shared != null
         val reply = agent.run(UserTurn.render(input, ctx), input.words(), untrusted, Host(channel, trust))

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,8 +64,15 @@ fun SetupScreen(graph: AppGraph) {
     val enrolled by graph.voiceCheck.enrolled.collectAsState()
     val handler = remember(refresh) { voiceCommandHandler(context) }
     val notifAccess = remember(refresh) { graph.phoneNotifications.isGranted() }
-    val a11yOn = remember(refresh) { NovaAccessibilityService.isEnabled(context) }
     val a11yConnected by NovaAccessibilityService.instance.collectAsState()
+    var a11yChecked by remember { mutableIntStateOf(0) }
+    val a11yOn = remember(refresh, a11yConnected, a11yChecked) { graph.accessibility.isEnabled }
+    val a11yAuto = remember(refresh) { graph.accessibility.isAutomatic }
+    // The grant was just given while the service was on: switch over to "only during a task" now.
+    LaunchedEffect(refresh) {
+        graph.accessibility.turnOffIfIdle()
+        a11yChecked++
+    }
     val assistantAvailable = remember(refresh) { AssistantRole.isAvailable(context) }
     val isAssistant = remember(refresh) { AssistantRole.isHeld(context) }
     val permOk = permissions.map { granted(context, it) }
@@ -83,7 +91,7 @@ fun SetupScreen(graph: AppGraph) {
         enrolled.isNotEmpty(),
         handler == context.packageName,
         notifAccess,
-        a11yOn,
+        a11yOn || a11yAuto,
     )
     val done = checks.count { it }
 
@@ -171,10 +179,11 @@ fun SetupScreen(graph: AppGraph) {
             if (!notifAccess) NovaButton("Allow notification access", { open(context, graph.phoneNotifications.settingsIntent()) }, tone = Tone.Tonal)
         }
 
-        Step(8, "Use other apps", NovaIcons.Pointer, a11yOn) {
+        Step(8, "Use other apps", NovaIcons.Pointer, a11yOn || a11yAuto) {
             CheckRow(
-                "Nova accessibility service", a11yOn,
+                "Nova accessibility service", a11yOn || a11yAuto,
                 when {
+                    a11yAuto && !a11yOn -> "Automatic: off now, on only during a task"
                     a11yOn && a11yConnected != null -> "On and connected"
                     a11yOn -> "On, connecting"
                     else -> "Off"
@@ -188,7 +197,22 @@ fun SetupScreen(graph: AppGraph) {
                     "or changes settings. Outside a task it looks at nothing.",
             )
             Hint("While it works a card says \"Nova is acting\". Touch the screen anywhere, press any button or tap Stop to stop it at once.")
-            if (!a11yOn) {
+            if (!a11yAuto) {
+                Hint(
+                    "Payment apps such as Google Pay may refuse to work while this is on. To have Nova turn it on only during a " +
+                        "task, connect the phone to a computer with USB debugging once and run:",
+                )
+                Hint("adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
+                Hint(
+                    "If OxygenOS refuses, turn on Disable system optimization in Developer options (older versions call it Disable " +
+                        "permission monitoring), restart and try again. " +
+                        "Turn USB debugging off afterwards, and check that this step says Automatic. Reinstalling Nova needs the command again; updating doesn't.",
+                )
+            } else if (!checks[7]) {
+                Hint("Between tasks Nova now needs Display over other apps (step 2) to open apps by voice while you use another app.")
+            }
+            if (a11yOn && a11yConnected != null) NovaButton("Turn off for payments", { graph.accessibility.turnOffNow() }, tone = Tone.Tonal)
+            if (!a11yOn && !a11yAuto) {
                 NovaButton("Turn on in accessibility settings", { open(context, accessibilitySettings(context)) }, tone = Tone.Tonal)
                 Hint(
                     "Find Nova under Installed apps or Downloaded apps and turn it on. If Android says the setting is restricted " +

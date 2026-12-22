@@ -4,19 +4,20 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
-import android.provider.Settings
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.nova.agent.NovaApp
 import com.nova.agent.screen.ActingOverlay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Nova's hands in other apps (M5). Idle, it listens to almost nothing: only while a task runs
  * does it ask for content-change and key events (to know when a screen has settled, and to stop
  * at the press of any hardware key). It never acts on its own: ScreenAgent drives it, and every
- * tap and type has passed ActionPolicy first.
+ * tap and type has passed ActionPolicy first. With the user's one-time grant, [AccessibilitySwitch]
+ * keeps it off altogether between tasks, because payment apps may refuse to work while it is on.
  */
 class NovaAccessibilityService : AccessibilityService() {
 
@@ -32,7 +33,11 @@ class NovaAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         setDriving(false)
         _instance.value = this
-        (application as? NovaApp)?.graph?.log?.info("Accessibility service connected")
+        val graph = (application as? NovaApp)?.graph ?: return
+        graph.log.info("Accessibility service connected")
+        // Turned on by hand while Nova manages it: off again, or payment apps would stop working.
+        // During a task this does nothing.
+        graph.scope.launch { graph.accessibility.turnOffIfIdle() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -95,12 +100,5 @@ class NovaAccessibilityService : AccessibilityService() {
         val instance: StateFlow<NovaAccessibilityService?> = _instance
 
         fun component(context: Context) = ComponentName(context, NovaAccessibilityService::class.java)
-
-        /** Turned on in Android's accessibility settings (it may still be connecting). */
-        fun isEnabled(context: Context): Boolean {
-            val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-            val me = component(context)
-            return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
-        }
     }
 }
