@@ -71,7 +71,7 @@ class RoutineRunnerTest {
     ) : InteractionHost {
         val asked = mutableListOf<String>()
         override fun policyContext() = context
-        override suspend fun askUser(question: String): String? = null
+        override suspend fun askUser(question: String, options: List<String>): String? = null
         override suspend fun confirm(prompt: String): Boolean {
             asked += prompt
             now += confirmTakesMillis

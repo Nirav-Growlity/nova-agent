@@ -14,8 +14,9 @@ import com.nova.agent.core.Fuzzy
  *  3. Learning a correction needs the user's own words and no untrusted text in the session.
  *     Saving or deleting memory (M6) needs no untrusted text in the session; a remembered name and
  *     a routine's name must be the user's own words (a routine's, in this very request).
- *  4. Escalation to SENSITIVE: UI text (e.g. a "Send" button), any screen action in system
- *     Settings, or personal content read out by voice through the phone speaker.
+ *  4. Escalation to SENSITIVE: a control that sends, deletes, books and the like (e.g. a "Send"
+ *     button), a change in system Settings, or personal content read out by voice through the
+ *     phone speaker. Looking around (opening a page, searching, going back) never asks.
  *  5. Voice that might not be the owner (low speaker confidence, whispers) is limited to SAFE,
  *     and can't have personal content read or teach names either.
  *  6. SENSITIVE needs confirmation, plus an unlocked phone in Phone mode or when the voice
@@ -32,9 +33,7 @@ class ActionPolicy(
 ) {
 
     fun evaluate(request: ActionRequest, context: PolicyContext): PolicyDecision {
-        forbiddenReason(request)?.let { (message, reason) ->
-            return PolicyDecision.Deny(message, reason, forbidden = true)
-        }
+        forbiddenReason(request)?.let { return it }
 
         if (context.unattended) unattendedRefusal(request, context)?.let { return it }
 
@@ -49,10 +48,11 @@ class ActionPolicy(
         request.learnsFrom?.let { heard -> learningRefusal(heard, context)?.let { return it } }
         memoryRefusal(request, context)?.let { return it }
 
-        val escalated = request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
-        val inSettings = request.drivesScreen && PaymentDenylist.isSystemSettingsPackage(request.targetPackage)
+        val escalated = request.irreversible ?: request.uiTexts.any(PaymentDenylist::isSensitiveUiText)
+        val inSettings = request.drivesScreen && request.changesSettings && PaymentDenylist.isSystemSettingsPackage(request.targetPackage)
         // Before the confidence check, so a doubtful voice can't have messages read out loud either.
-        val readAloud = request.readsPersonalContent && context.channel.isVoice && context.audioMode == AudioMode.PHONE
+        val readAloud = request.readsPersonalContent && request.asksBeforeReadingAloud &&
+            context.channel.isVoice && context.audioMode == AudioMode.PHONE
         val tier = if ((escalated || inSettings || readAloud) && request.declaredTier == ActionTier.SAFE) ActionTier.SENSITIVE else request.declaredTier
 
         // Reading personal content and learning names are SAFE but still need a voice that is
@@ -83,7 +83,7 @@ class ActionPolicy(
             ActionTier.SENSITIVE -> {
                 val unchecked = context.channel.isVoice && context.commandUnverified
                 PolicyDecision.Confirm(
-                    prompt = "Should I ${request.summary}?",
+                    prompt = request.question ?: "Should I ${request.summary}?",
                     requireUnlock = context.audioMode == AudioMode.PHONE || unchecked,
                     reason = when {
                         escalated -> "SENSITIVE (irreversible UI action)"
@@ -188,24 +188,28 @@ class ActionPolicy(
         return false
     }
 
-    /** Returns (message, reason) when the action is FORBIDDEN, else null. */
-    private fun forbiddenReason(request: ActionRequest): Pair<String, String>? {
-        if (request.declaredTier == ActionTier.FORBIDDEN) return PAYMENT_MESSAGE to "declared FORBIDDEN"
+    /** The refusal when the action is FORBIDDEN, else null. */
+    private fun forbiddenReason(request: ActionRequest): PolicyDecision.Deny? {
+        fun deny(message: String, reason: String) = PolicyDecision.Deny(message, reason, forbidden = true)
+        if (request.declaredTier == ActionTier.FORBIDDEN) return deny(PAYMENT_MESSAGE, "declared FORBIDDEN")
         if (PaymentDenylist.isPaymentPackage(request.targetPackage)) {
-            return PAYMENT_MESSAGE to "payment/banking app package ${request.targetPackage}"
+            return deny(PAYMENT_MESSAGE, "payment/banking app package ${request.targetPackage}")
         }
         if (PaymentDenylist.isPaymentAppLabel(request.targetAppLabel)) {
-            return PAYMENT_MESSAGE to "payment/banking app \"${request.targetAppLabel}\""
-        }
-        request.uiTexts.firstOrNull(PaymentDenylist::isPaymentUiText)?.let {
-            return PAYMENT_MESSAGE to "payment UI element \"$it\""
+            return deny(PAYMENT_MESSAGE, "payment/banking app \"${request.targetAppLabel}\"")
         }
         if (request.drivesScreen && PaymentDenylist.isGuardedSystemPackage(request.targetPackage)) {
-            return SYSTEM_SCREEN_MESSAGE to "system screen ${request.targetPackage}"
+            return deny(SYSTEM_SCREEN_MESSAGE, "system screen ${request.targetPackage}")
         }
-        if (request.isPasswordField) return SECRET_FIELD_MESSAGE to "password field"
+        if (request.isPasswordField) return deny(SECRET_FIELD_MESSAGE, "password field")
         request.fieldHints.firstOrNull(PaymentDenylist::isSecretField)?.let {
-            return SECRET_FIELD_MESSAGE to "secret field \"$it\""
+            return deny(SECRET_FIELD_MESSAGE, "secret field \"$it\"")
+        }
+        // Last, because it is the only refusal a task may outlive (see [PolicyDecision.Deny.nearby]).
+        val own = request.ownTexts ?: request.uiTexts
+        own.firstOrNull(PaymentDenylist::isPaymentUiText)?.let { return deny(PAYMENT_MESSAGE, "payment UI element \"$it\"") }
+        request.uiTexts.firstOrNull(PaymentDenylist::isPaymentUiText)?.let {
+            return deny(PAYMENT_MESSAGE, "payment words next to it: \"$it\"").copy(nearby = true)
         }
         return null
     }

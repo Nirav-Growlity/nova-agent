@@ -89,7 +89,10 @@ class NovaAccessibilityService : AccessibilityService() {
         val base = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
             AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
             AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
-        info.flags = if (driving) base or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS else base
+        // While driving also: type into the box that has the cursor, like a keyboard does.
+        info.flags = if (driving) {
+            base or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+        } else base
         info.notificationTimeout = if (driving) 50 else 500
         serviceInfo = info
     }

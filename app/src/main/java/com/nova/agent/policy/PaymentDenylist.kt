@@ -54,17 +54,41 @@ object PaymentDenylist {
         """\bpay\b""",
         """\bpayments?\b""",
         """\bpay\s*now\b""",
-        """\bproceed\s+to\s+(pay|payment|checkout)\b""",
-        """\bplace\s+(your\s+)?order\b""",
-        """\bconfirm\s+(order|payment|purchase)\b""",
-        """\bcheck\s*out\b""",
-        """\b(slide|swipe)\s+to\s+(pay|order|confirm)\b""",
-        """\bbuy\s+now\b""",
-        """\b(complete|make)\s+(purchase|payment)\b""",
+        """\bproceed\s+to\s+(pay|payment|checkout|buy)\b""",
+        // "Place my order", "Complete order", "Submit COD order".
+        """\b(place|confirm|complete|submit|finish)\s+((my|your|the|this|an?|cod)\s+)*(order|payment|purchase)\b""",
+        // Not "Check out this video", and not a hotel's check-out date.
+        """\bcheck\s*out\b(?!\s+(?:this|these|our|how|what|why|new|date|time|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*|""" +
+            """\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b)""",
+        """\b(slide|swipe)\s+to\s+(pay|order|confirm|buy)\b""",
+        """\bmake\s+(a\s+)?purchase\b""",
+        """\bbuy\s+((it|this)\s+)?now\b""",
         """\badd\s+money\b""",
         """\bsend\s+money\b""",
         """\btransfer\s+money\b""",
     ).map(::Regex)
+
+    /** The same on a Hindi button, matched on the original script (normalise() keeps only Latin letters). */
+    private val hindiPaymentPatterns = listOf(
+        "भुगतान", "पेमेंट", "पेमेन्ट", "पे\\s*करें", "चेक\\s*आउट", "(?:अभी\\s*)?खरीदें", "(?:ऑर्डर|आर्डर|ऑडर)\\s*(?:करें|दें|प्लेस|कन्फर्म)",
+        "पैसे\\s*(?:भेजें|जोड़ें|डालें|ट्रांसफर)",
+    ).map(::wholeHindiWords)
+
+    /**
+     * Offers printed on product cards and pages. In a long text they say nothing about what the
+     * control does; see [withoutOffersIfPaying].
+     */
+    private val offers = Regex(
+        """\b(?:with|using|via|as|on|from) (?:your )?amazon pay(?: (?:later|balance|icici|credit|card|bank|wallet|cashback))*\b|""" +
+            """\bamazon pay (?:later|balance|icici|cashback|rewards?)(?: (?:credit|card|bank))*\b|""" +
+            """\bpay (?:on|at) (?:delivery|your doorstep)\b(?!\s*$)"""
+    )
+
+    /** Signs that a long text is a bar at the end of an order and not a product: nothing in it is an offer. */
+    private val orderBar = Regex(
+        """\b(?:continue|proceed|confirm|place|swipe|slide|order|book|buy|checkout) (?:with|using|via|by|on|from)\b|""" +
+            """\btotal\b|\bto pay\b|\bdeliver(?:ing)? to\b"""
+    )
 
     /** Fields Nova may never type into. "PIN code" (Indian postal code) is deliberately allowed. */
     private val secretFieldPatterns = listOf(
@@ -89,7 +113,7 @@ object PaymentDenylist {
     private val hindiSecretFieldPatterns = listOf(
         "पासवर्ड", "पासकोड", "ओटीपी", "सीवीवी", "एमपिन", "यूपीआई", "सत्यापन\\s*कोड", "सुरक्षा\\s*कोड", "कार्ड\\s*(नंबर|संख्या)",
         "गुप्त\\s*(कोड|संख्या|अंक)", "पिन(?!\\s*कोड)",
-    ).map { Regex("(?<![\\p{L}\\p{M}])(?:$it)(?![\\p{L}\\p{M}])") }
+    ).map(::wholeHindiWords)
 
     /** Taps on these are irreversible and need confirmation. */
     private val sensitiveUiWords = Regex(
@@ -143,20 +167,38 @@ object PaymentDenylist {
         return appLabelWords.containsMatchIn(normalise(label)) || appLabelWords.containsMatchIn(plainWords)
     }
 
-    fun isPaymentUiText(text: String?): Boolean {
-        if (text.isNullOrBlank()) return false
+    fun isPaymentUiText(text: String?): Boolean =
+        !text.isNullOrBlank() && (firstPaymentWord(normalise(text)) != null || isHindiPaymentText(text))
+
+    fun isHindiPaymentText(text: String): Boolean = nfc(text).let { t -> hindiPaymentPatterns.any { it.containsMatchIn(t) } }
+
+    /** [text] as it is, unless it only sounds like paying because of the offers in it; then without them. */
+    fun withoutOffersIfPaying(text: String): String {
+        if (!isPaymentUiText(text) || isHindiPaymentText(text)) return text
         val normalised = normalise(text)
-        return paymentUiPatterns.any { it.containsMatchIn(normalised) }
+        return if (orderBar.containsMatchIn(normalised)) text else normalised.replace(offers, " ").trim()
     }
+
+    /** The end of an order, in one line: "Total ₹499", "Continue with …". */
+    fun isOrderBar(text: String): Boolean = orderBar.containsMatchIn(normalise(text))
+
+    /** Where the first payment wording starts in [normalised] text, or null. */
+    fun firstPaymentWord(normalised: String): Int? = paymentUiPatterns.mapNotNull { it.find(normalised)?.range?.first }.minOrNull()
 
     fun isSecretField(hint: String?): Boolean {
         if (hint.isNullOrBlank()) return false
         val normalised = normalise(hint)
         if (secretFieldPatterns.any { it.containsMatchIn(normalised) }) return true
-        val nfc = Normalizer.normalize(hint, Normalizer.Form.NFC)
+        val nfc = nfc(hint)
         return hindiSecretFieldPatterns.any { it.containsMatchIn(nfc) }
     }
 
+    /** One spelling for Hindi letters that can be written in two ways (ड़, फ़). */
+    fun nfc(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC)
+
+    private fun wholeHindiWords(pattern: String) = Regex("(?<![\\p{L}\\p{M}])(?:${nfc(pattern)})(?![\\p{L}\\p{M}])")
+
+    /** Any mention of an irreversible action, wherever it stands. [SensitiveActions] is the finer check for one control. */
     fun isSensitiveUiText(text: String?): Boolean =
         !text.isNullOrBlank() && sensitiveUiWords.containsMatchIn(normalise(text))
 

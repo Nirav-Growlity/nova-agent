@@ -16,11 +16,28 @@ data class ActionRequest(
     val targetAppLabel: String? = null,
     /** Text, content description and view id of the UI element to tap or type into. */
     val uiTexts: List<String> = emptyList(),
+    /**
+     * The words on the control itself, a subset of [uiTexts]. When only the words around it are about
+     * paying, the tap is still refused but the task may go on with another control. Null: not known,
+     * so every one of [uiTexts] counts as the control's own.
+     */
+    val ownTexts: List<String>? = null,
+    /**
+     * Using this control sends, posts, deletes, books or the like (see [SensitiveActions]). Null: not
+     * worked out, so any irreversible word in [uiTexts] counts.
+     */
+    val irreversible: Boolean? = null,
+    /** False only for looking around in system Settings: searching, opening a page, going back. */
+    val changesSettings: Boolean = true,
+    /** The question for a yes, in the user's terms ("Should I send it?"). Null: "Should I [summary]?" */
+    val question: String? = null,
     /** Hint text, view id and label of an input field. */
     val fieldHints: List<String> = emptyList(),
     val isPasswordField: Boolean = false,
     /** Brings personal content (notifications, messages) back to be spoken or shown. */
     val readsPersonalContent: Boolean = false,
+    /** False for apps with nothing private to read out (a grocery app): no question before using it in Phone mode. */
+    val asksBeforeReadingAloud: Boolean = true,
     /** Saves a learned correction; this is the misheard text it learns from. */
     val learnsFrom: String? = null,
     /**
@@ -109,5 +126,7 @@ sealed class PolicyDecision {
         val message: String,
         override val reason: String,
         val forbidden: Boolean,
+        /** Only words next to the control were about paying: not this one, but another may be fine. */
+        val nearby: Boolean = false,
     ) : PolicyDecision()
 }

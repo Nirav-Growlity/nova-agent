@@ -1,6 +1,7 @@
 package com.nova.agent.pipeline
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import com.nova.agent.agent.AgentReply
 import com.nova.agent.agent.ClaudeAgent
@@ -33,7 +34,6 @@ import com.nova.agent.core.LockState
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.exec.InteractionHost
 import com.nova.agent.policy.PolicyContext
-import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.settings.SettingsRepository
 import com.nova.agent.tools.OutcomeStatus
@@ -76,6 +76,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import com.nova.agent.routines.RunRoutineTool
+import com.nova.agent.service.VoiceService
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -238,20 +239,26 @@ class NovaPipeline(
             // Loading takes a moment; settings or a headset may have changed meanwhile.
         } while (audioModes.state.value != route || sensitivity(route.mode) != engineSensitivity)
         // Earphone mode keeps the Bluetooth voice link up only if the user chose the headset mic
-        // for the wake word; otherwise music stays in A2DP quality until a command starts.
-        val preferred = if (route.mode == AudioMode.EARPHONE && settings.current.earphoneWakeMic == EarphoneWakeMic.HEADSET) {
-            micRouter.useHeadsetMic(route)
-        } else {
-            micRouter.releaseHeadsetLink(); null
+        // for the wake word; otherwise music stays in A2DP quality and the earbuds' touch controls
+        // stay media controls until a command starts.
+        fun wantsHeadset() = route.mode == AudioMode.EARPHONE && settings.current.earphoneWakeMic.usesHeadset(route.isBluetoothMic)
+        var headsetMic = if (wantsHeadset()) micRouter.useHeadsetMic(route) else null
+        // Asked again: the setting may have changed while the link came up.
+        if (!wantsHeadset()) {
+            micRouter.releaseHeadsetLink()
+            headsetMic = null
         }
+        // Pinned, so Android can't pick the earbuds' mic (and their call link) by itself.
+        val preferred = headsetMic ?: micRouter.builtInMic()
         try {
             // State first: a wake word that fires while the lock is still held re-arms the sink
             // only if it already sees IDLE_LISTENING (see onWakeWord).
             _state.value = PipelineState.IDLE_LISTENING
             frameSink = FrameSink.WAKE
-            captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
+            captureMic = if (headsetMic != null) MicKind.HEADSET else MicKind.PHONE
             capture.start(
-                AudioCapture.Config(wake.sampleRate, wake.frameLength, preferred, useEffects = route.mode == AudioMode.PHONE),
+                // The phone mic gets the same effects its voiceprint was recorded with (VoiceMic).
+                AudioCapture.Config(wake.sampleRate, wake.frameLength, preferred, useEffects = headsetMic == null),
                 onDied = { scope.launch { reviveWakeCapture() } },
                 listener = ::onFrame,
             )
@@ -415,11 +422,13 @@ class NovaPipeline(
      * an unlocked phone doesn't prove a finger is on the earbud, so this is trusted like the wake
      * word, never like push-to-talk: the recorded command's voice is checked, and until it is the
      * request is unverified (or assumed, when voice check isn't set up).
+     *
+     * Returns the request, or null if Nova was busy (then the press only silences it).
      */
-    fun mediaButton() {
-        if (_state.value.isBusy) { tts.stop(); return }
+    fun mediaButton(): Job? {
+        if (_state.value.isBusy) { tts.stop(); return null }
         val base = if (verifier.isActive) SpeakerCheck.unverified("media button") else SpeakerCheck.assumedOwner("media button")
-        scope.launch {
+        return scope.launch {
             runExclusive(locked = false) { voiceRequest(InputChannel.VOICE_MEDIA_BUTTON, base, whispered = false) }
         }
     }
@@ -568,6 +577,8 @@ class NovaPipeline(
             sharedPipe?.close(); sharedPipe = null
             focus.release()
             backgroundDb = null
+            inAppTask = false
+            VoiceService.releaseHold()
             // A media-button request that wasn't whispered loaded Whisper without starting whisper
             // state, so nothing else would free it.
             if (!whisperSession.isActive(System.currentTimeMillis())) scope.launch { whisperStt.release() }
@@ -582,6 +593,12 @@ class NovaPipeline(
         val trust = SpeakerTrust(base)
         scope.launch { verifier.warmUp() } // load while the user is still talking
         if (whispered) enterWhisper(trust)
+        // The Bluetooth link takes about a second to come up. Beep after that, or the words right
+        // after the beep are lost. A capture that is still running holds them, so it needn't wait.
+        if (!capture.isRunning) {
+            _state.value = PipelineState.TRANSCRIBING // busy: a second tap meanwhile must not queue a request
+            commandMic(audioModes.state.value)
+        }
         val quiet = quietEarcons(channel)
         if (wakeAudio != null && held.stillTalking(wakeAudio)) {
             log.info("Still talking after the wake word: no beep")
@@ -659,7 +676,8 @@ class NovaPipeline(
     )
 
     private fun quietEarcons(channel: InputChannel) =
-        channel == InputChannel.VOICE_MEDIA_BUTTON || conversationWhispered || whisperSession.isActive(System.currentTimeMillis())
+        // In the earbuds only the user hears the beep, and it is the only sign that Nova is listening.
+        (channel == InputChannel.VOICE_MEDIA_BUTTON && !micRouter.isHeadsetLinked) || conversationWhispered || whisperSession.isActive(System.currentTimeMillis())
 
     /** Runs the whisper detector off the main thread and logs what it measured. */
     private suspend fun isWhisper(audio: ShortArray, source: String): Boolean = classify(audio, source)?.isWhisper == true
@@ -670,6 +688,12 @@ class NovaPipeline(
         log.add(NovaEvent.Whisper(source, verdict.isWhisper, verdict.describe()))
         return verdict
     }
+
+    /** The headset's mic for a command in Earphone mode (brings its voice link up), else null. */
+    private suspend fun commandMic(route: AudioRouteState): AudioDeviceInfo? =
+        if (route.mode == AudioMode.EARPHONE) micRouter.useHeadsetMic(route) else {
+            micRouter.releaseHeadsetLink(); null
+        }
 
     /** One listen step: record-first + Whisper in whisper mode, otherwise SpeechRecognizer. */
     private suspend fun listen(channel: InputChannel, timeoutMs: Long, asState: PipelineState): Heard? =
@@ -687,9 +711,7 @@ class NovaPipeline(
         _state.value = asState
         _partial.value = ""
         val route = audioModes.state.value
-        val preferred = if (route.mode == AudioMode.EARPHONE) micRouter.useHeadsetMic(route) else {
-            micRouter.releaseHeadsetLink(); null
-        }
+        val preferred = commandMic(route)
         // Publish the recorder before the sink, so the mic thread never sees RECORD without it.
         val rec = ClipRecorder(Endpointer(noSpeechTimeoutMs = timeoutMs, initialFloorDb = backgroundDb))
         backgroundDb = null
@@ -698,12 +720,13 @@ class NovaPipeline(
         try {
             if (!capture.isRunning) {
                 captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
-                capture.start(AudioCapture.Config(16_000, AudioFeatures.FRAME, preferred, useEffects = route.mode == AudioMode.PHONE), listener = ::onFrame)
+                capture.start(AudioCapture.Config(16_000, AudioFeatures.FRAME, preferred, useEffects = preferred == null), listener = ::onFrame)
             }
         } catch (e: Exception) {
             frameSink = FrameSink.NONE
             recorder = null
             log.error("Mic unavailable for recording: ${e.message}")
+            listenFailed = true
             return null
         }
         log.add(NovaEvent.AudioRoute(capture.routedDeviceName, micRouter.describeOutput(route), "${channel.label}, ${route.mode.label} mode, record-first (Whisper)"))
@@ -738,7 +761,7 @@ class NovaPipeline(
                 Heard(result.hypotheses, verifier.verify(clip.audio, 16_000, mic, SpeechSegment.UTTERANCE), whispered)
             }
             SttResult.NoSpeech -> null
-            is SttResult.Failed -> { log.error("Whisper: ${result.message}"); null }
+            is SttResult.Failed -> { log.error("Whisper: ${result.message}"); listenFailed = true; null }
         }
     }
 
@@ -747,9 +770,7 @@ class NovaPipeline(
         _state.value = asState
         _partial.value = ""
         val route = audioModes.state.value
-        val preferred = if (route.mode == AudioMode.EARPHONE) micRouter.useHeadsetMic(route) else {
-            micRouter.releaseHeadsetLink(); null
-        }
+        val preferred = commandMic(route)
         val shared = settings.current.recognizerAudio == RecognizerAudio.SHARED
         var pipe: SharedAudioPipe? = null
         var audio: UtteranceBuffer? = null
@@ -760,7 +781,16 @@ class NovaPipeline(
             listenFrom(FrameSink.SHARED_STT)
             if (!capture.isRunning) {
                 captureMic = if (preferred != null) MicKind.HEADSET else MicKind.PHONE
-                capture.start(AudioCapture.Config(16_000, 512, preferred, useEffects = route.mode == AudioMode.PHONE), listener = ::onFrame)
+                try {
+                    capture.start(AudioCapture.Config(16_000, 512, preferred, useEffects = preferred == null), listener = ::onFrame)
+                } catch (e: Exception) { // e.g. a call has the mic; a question on screen can still be answered there
+                    stopCapture()
+                    pipe.close(); sharedPipe = null
+                    utterance = null
+                    log.error("Mic unavailable: ${e.message}")
+                    listenFailed = true
+                    return null
+                }
             }
         } else {
             stopCapture() // hand the mic to SpeechRecognizer
@@ -800,7 +830,7 @@ class NovaPipeline(
                 Heard(result.hypotheses, speaker, whispered = samples != null && isWhisper(samples, channel.label))
             }
             SttResult.NoSpeech -> null
-            is SttResult.Failed -> { log.error("Speech recognition: ${result.message}"); null }
+            is SttResult.Failed -> { log.error("Speech recognition: ${result.message}"); listenFailed = true; null }
         }
     }
 
@@ -903,6 +933,74 @@ class NovaPipeline(
 
     // ---------------------------------------------------------------- talking back mid-task
 
+    /** Nova is working inside another app: any question can be answered by voice, whatever the channel. */
+    private var inAppTask = false
+    /** The last listen step ended because the mic or the recognizer didn't work, not because nobody spoke. */
+    private var listenFailed = false
+
+    /**
+     * Waits for the answer to [prompt] by voice, a tap or typing; the first usable one wins, also
+     * while Nova is still speaking. Silence and words that aren't an answer are not a "no": Nova
+     * listens again, then (when there is a screen to answer on) keeps the buttons up for a while.
+     * [understand] turns what was heard into an answer, or null if it isn't one.
+     */
+    private suspend fun answerTo(prompt: PendingPrompt, channel: InputChannel, understand: (Heard) -> PromptAnswer?): PromptAnswer? {
+        val byVoice = channel.isVoice || (inAppTask && mayListen())
+        val tapMs = if (inAppTask) TASK_ANSWER_MS else if (channel.isVoice) 0L else TEXT_ANSWER_MS
+        val deadline = System.currentTimeMillis() + tapMs
+        return coroutineScope {
+            val tapped = async { prompt.answer.await() }
+            val spoken = async { askAloud(prompt, channel, byVoice, understand) }
+            try {
+                select<PromptAnswer?> {
+                    tapped.onAwait { it }
+                    spoken.onAwait { it }
+                } ?: run {
+                    _state.value = PipelineState.FOLLOW_UP
+                    withTimeoutOrNull((deadline - System.currentTimeMillis()).coerceAtLeast(1)) { tapped.await() }
+                }
+            } finally {
+                spoken.cancel(); tapped.cancel()
+            }
+        }
+    }
+
+    /** Says the question and listens for the answer, more than once if needed. Null when none came. */
+    private suspend fun askAloud(prompt: PendingPrompt, channel: InputChannel, byVoice: Boolean, understand: (Heard) -> PromptAnswer?): PromptAnswer? {
+        val aloud = shouldSpeak(channel)
+        if (aloud) speak(prompt.text)
+        if (!byVoice) return null
+        val rounds = if (inAppTask) TASK_LISTENS else VOICE_LISTENS
+        var failures = 0
+        for (round in 1..rounds) {
+            // Like a command: the Bluetooth link first, then the beep, or the first words are lost.
+            if (!capture.isRunning) commandMic(audioModes.state.value)
+            listenFailed = false
+            val heard = try {
+                focus.exclusive() // a video in the app must not answer for the user
+                earcon.listening(micRouter.isHeadsetLinked, quietEarcons(channel))
+                prompt.listening.value = true
+                listen(InputChannel.VOICE_FOLLOW_UP, FOLLOW_UP_MS, PipelineState.FOLLOW_UP)
+            } finally {
+                prompt.listening.value = false
+                focus.release()
+            }
+            if (heard == null) {
+                if (listenFailed && ++failures >= MAX_LISTEN_FAILURES) return null // the buttons still work
+                continue
+            }
+            understand(heard)?.let { return it }
+            log.info("That wasn't an answer Nova could use; asking again")
+            if (aloud && round < rounds && prompt is PendingPrompt.Confirm) speak("Sorry, was that a yes or a no?")
+        }
+        return null
+    }
+
+    /** Android lets Nova record now: the mic service is up, or Nova itself is on screen. */
+    private fun mayListen(): Boolean =
+        context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            (VoiceService.running || com.nova.agent.ui.MainActivity.isResumed)
+
     private sealed class Reply {
         data class Voice(val heard: Heard?) : Reply()
         data class Typed(val answer: PromptAnswer) : Reply()
@@ -933,26 +1031,27 @@ class NovaPipeline(
             quietHours = quietHoursNow(),
         )
 
-        override suspend fun askUser(question: String): String? {
+        override suspend fun appTaskStarted() {
+            inAppTask = true
+            if (!VoiceService.holdForTask(context)) log.info("App task: no mic while another app is open, so questions need a tap")
+        }
+
+        override fun appTaskEnded() { inAppTask = false }
+
+        override suspend fun askUser(question: String, options: List<String>): String? {
             conversation.add(ChatMessage(ChatRole.NOVA, question, channel))
             _lastReply.value = question
-            val prompt = prompts.open(PendingPrompt.Question(question))
+            val prompt = prompts.open(PendingPrompt.Question(question, options))
             try {
-                if (channel.isVoice) {
-                    speak(question)
-                    return when (val r = voiceOrTap(prompt, FOLLOW_UP_MS)) {
-                        is Reply.Voice -> r.heard?.takeIf { heard ->
-                            absorb(heard, trust).also { ok -> if (!ok) log.info("Answer from another voice: ignored") }
-                        }?.hypotheses?.let {
-                            conversation.add(ChatMessage(ChatRole.USER, it.first().text, InputChannel.VOICE_FOLLOW_UP))
-                            UserTurn.renderSpeechAnswer(it)
-                        }
-                        is Reply.Typed -> (r.answer as? PromptAnswer.Text)?.text
+                val answer = answerTo(prompt, channel) { heard ->
+                    if (!absorb(heard, trust)) {
+                        log.info("Answer from another voice: ignored")
+                        null
+                    } else {
+                        conversation.add(ChatMessage(ChatRole.USER, heard.hypotheses.first().text, InputChannel.VOICE_FOLLOW_UP))
+                        PromptAnswer.Text(UserTurn.renderSpeechAnswer(heard.hypotheses))
                     }
                 }
-                if (shouldSpeak(channel)) speak(question)
-                _state.value = PipelineState.FOLLOW_UP
-                val answer = withTimeoutOrNull(TEXT_ANSWER_MS) { prompt.answer.await() }
                 return (answer as? PromptAnswer.Text)?.text
             } finally {
                 prompts.close(prompt)
@@ -965,22 +1064,18 @@ class NovaPipeline(
             _lastReply.value = prompt
             val pending = prompts.open(PendingPrompt.Confirm(prompt))
             try {
-                if (channel.isVoice) {
-                    speak(prompt)
-                    return when (val r = voiceOrTap(pending, FOLLOW_UP_MS)) {
-                        is Reply.Voice -> r.heard?.let { heard ->
-                            val yes = Replies.isYes(heard.hypotheses.map { it.text })
-                            val voiceOk = trust.acceptsSpokenYes(heard.speaker)
-                            absorb(heard, trust)
-                            if (yes && !voiceOk) log.info("Spoken \"yes\" didn't match your voice well enough: treated as no")
-                            yes && voiceOk
-                        } ?: false
-                        is Reply.Typed -> r.answer == PromptAnswer.Yes
+                // No answer at all is a no.
+                return answerTo(pending, channel) { heard ->
+                    val words = heard.hypotheses.map { it.text }
+                    val voiceOk = trust.acceptsSpokenYes(heard.speaker)
+                    absorb(heard, trust)
+                    when {
+                        Replies.isNo(words) -> PromptAnswer.No // always safe, so it needs no voice match
+                        !Replies.isYes(words, prompt) -> null
+                        voiceOk -> PromptAnswer.Yes
+                        else -> { log.info("Spoken \"yes\" didn't match your voice well enough: not counted"); null }
                     }
-                }
-                if (shouldSpeak(channel)) speak(prompt)
-                _state.value = PipelineState.FOLLOW_UP
-                return withTimeoutOrNull(TEXT_ANSWER_MS) { pending.answer.await() } == PromptAnswer.Yes
+                } == PromptAnswer.Yes
             } finally {
                 prompts.close(pending)
                 _state.value = PipelineState.ACTING
@@ -1026,6 +1121,12 @@ class NovaPipeline(
         const val CANCEL_WINDOW_MS = 3_000L
         private const val RECOGNIZER_SLACK_MS = 4_000L
         private const val TEXT_ANSWER_MS = 120_000L
+        /** A question over another app: how long its buttons stay up, listening included. */
+        private const val TASK_ANSWER_MS = 90_000L
+        /** How often Nova listens for one answer. */
+        private const val TASK_LISTENS = 3
+        private const val VOICE_LISTENS = 2
+        private const val MAX_LISTEN_FAILURES = 2
         private const val CONTACTS_IN_CONTEXT = 200
         private val LOCAL_TIME = DateTimeFormatter.ofPattern("EEE d MMM yyyy, HH:mm", Locale.ENGLISH)
         private const val LOCK_WAIT_MS = 1_500L

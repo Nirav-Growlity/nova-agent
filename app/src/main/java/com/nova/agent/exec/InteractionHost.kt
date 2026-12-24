@@ -6,8 +6,11 @@ import com.nova.agent.policy.PolicyContext
 interface InteractionHost {
     fun policyContext(): PolicyContext
 
-    /** Returns the user's answer (all speech hypotheses joined), or null if none came. */
-    suspend fun askUser(question: String): String?
+    /**
+     * Returns the user's answer (all speech hypotheses joined), or null if none came. [options] are
+     * possible answers, shown as buttons where there is a screen.
+     */
+    suspend fun askUser(question: String, options: List<String> = emptyList()): String?
 
     /** Spoken "yes" / Yes button. False on "no", silence or timeout. */
     suspend fun confirm(prompt: String): Boolean
@@ -16,4 +19,11 @@ interface InteractionHost {
     suspend fun cancelWindow(announcement: String): Boolean
 
     fun onActionEvent(text: String) {}
+
+    /**
+     * Nova is about to work inside another app. Until [appTaskEnded], questions can be answered by
+     * voice, a tap or typing, whatever the request came in by. Call it while Nova is still in front.
+     */
+    suspend fun appTaskStarted() {}
+    fun appTaskEnded() {}
 }

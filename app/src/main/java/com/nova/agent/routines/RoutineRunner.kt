@@ -124,7 +124,7 @@ class RoutineRunner(
         private val prefix: String,
     ) : InteractionHost by inner {
         override suspend fun confirm(prompt: String): Boolean = budget.whileWaitingForUser { inner.confirm(prefix + prompt) }
-        override suspend fun askUser(question: String): String? = budget.whileWaitingForUser { inner.askUser(question) }
+        override suspend fun askUser(question: String, options: List<String>): String? = budget.whileWaitingForUser { inner.askUser(question, options) }
         override suspend fun cancelWindow(announcement: String): Boolean = budget.whileWaitingForUser { inner.cancelWindow(announcement) }
     }
 

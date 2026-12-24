@@ -53,6 +53,15 @@ class UserTurnTest {
         assertFalse(out.contains("98450"))
     }
 
+    @Test fun `a pasted book can't fill Claude's memory`() {
+        for (letters in listOf("a", "\u0926\u0942\u0927 ")) {
+            val out = UserTurn.render(UserInput.Typed("sum this up", shared = letters.repeat(400_000)), ctx())
+            assertTrue(ContextMeter.bound(out) < 15_000)
+            assertTrue(out.trimEnd().endsWith("</shared></typed>"))
+        }
+        assertTrue(UserTurn.render(UserInput.Typed("a".repeat(400_000)), ctx()).length < 6_000)
+    }
+
     @Test fun `facts are said back in plain words`() {
         assertEquals("your boss is Rahul Verma", MemoryText.describe(Fact(FactKind.PERSON, "my boss", "Rahul Verma")))
         assertEquals("you like Spotify for music", MemoryText.describe(Fact(FactKind.PREFERENCE, "music_app", "spotify")))

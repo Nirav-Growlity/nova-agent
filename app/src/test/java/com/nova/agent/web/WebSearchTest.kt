@@ -49,7 +49,7 @@ class WebSearchTest {
 
     private val host = object : InteractionHost {
         override fun policyContext() = context()
-        override suspend fun askUser(question: String): String? = null
+        override suspend fun askUser(question: String, options: List<String>): String? = null
         override suspend fun confirm(prompt: String) = false
         override suspend fun cancelWindow(announcement: String) = true
     }

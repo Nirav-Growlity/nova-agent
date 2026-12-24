@@ -162,11 +162,11 @@ fun SetupScreen(graph: AppGraph) {
         Step(6, "Earbud button", NovaIcons.Headphones, checks[10]) {
             CheckRow("Earbud long-press opens Nova", checks[10], "Now handled by: ${handler ?: "nobody yet (the phone will ask)"}")
             Hint(
-                "Long-pressing the button on Bluetooth earbuds (or a wired headset) asks the phone to \"start voice " +
+                "The assistant gesture on Bluetooth earbuds (long-press or triple tap, set in the earbuds' app) asks the phone to \"start voice " +
                     "recognition\". Point that at Nova and it listens without the wake word, quietly. Tap below and pick " +
                     "Nova, then \"Always\". If Google or Gemini answers instead, it is set as the default for this: open " +
                     "its App info → Open by default → clear defaults (or set Digital assistant app to None), then try again. " +
-                    "Listening must be on (Settings tab), and the Whisper model on the Voice tab makes whispered commands work best.",
+                    "It works even with listening off (Nova then listens for that one request), and the Whisper model on the Voice tab makes whispered commands work best.",
             )
             NovaButton("Choose Nova for the button", {
                 open(context, Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

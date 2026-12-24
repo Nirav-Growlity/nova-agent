@@ -5,6 +5,7 @@ import com.nova.agent.apps.AppMatcher
 import com.nova.agent.apps.InstalledApps
 import com.nova.agent.policy.ActionRequest
 import com.nova.agent.policy.ActionTier
+import com.nova.agent.screen.Playbooks
 import com.nova.agent.screen.ScreenAgent
 
 /**
@@ -12,7 +13,7 @@ import com.nova.agent.screen.ScreenAgent
  * separate loop with its own step and time limits, where every tap and type is checked by
  * ActionPolicy. This call itself is checked too: payment apps are refused up front, and since
  * Nova reads the screen (personal content), a doubtful voice can't start it and Phone-mode voice
- * needs a yes and an unlocked phone.
+ * needs a yes, except for apps with nothing personal to read out (shopping, food, rides, video, maps).
  */
 class UseAppTool(
     private val apps: InstalledApps,
@@ -24,14 +25,15 @@ class UseAppTool(
     override val definition = ToolSchema.tool(
         name,
         "Do something inside an app by reading and operating its screen: search, open a chat, change a setting, " +
-            "add to cart, read what an app shows. It opens the app first. Nova asks the user before anything " +
-            "that sends, posts, deletes, books or changes settings, and never pays. Prefer the dedicated tools " +
-            "when they fit (calls, SMS, WhatsApp text, navigation, music, alarms).",
+            "add to cart, read what an app shows. It opens the app first and does the whole task by itself. The phone " +
+            "asks the user before anything that sends, posts, deletes, books or changes settings, so don't ask first. " +
+            "It never pays. Prefer the dedicated tools when they fit (calls, SMS, WhatsApp text, navigation, music, alarms).",
         ToolSchema.string("app_name", "App as the user said it, e.g. 'settings', 'swiggy'. Empty string for the app already on screen."),
         ToolSchema.string(
             "task",
             "What to do, specific and complete, in the user's words where possible, e.g. 'search for paneer " +
-                "pizza and add the first one to the cart'. Include exact message text if there is any."
+                "pizza and add the first one to the cart'. Put everything into one task (all the items of a list, " +
+                "with brand, size and quantity where the user gave them). Include exact message text if there is any."
         ),
     )
 
@@ -57,6 +59,7 @@ class UseAppTool(
             targetPackage = app?.packageName,
             targetAppLabel = app?.label,
             readsPersonalContent = true,
+            asksBeforeReadingAloud = !Playbooks.nothingPersonal(app?.packageName),
         )
         return ToolPlan.Action(request, cancelWindowAnnouncement = null) { scope ->
             screenAgent.run(app, task, scope)

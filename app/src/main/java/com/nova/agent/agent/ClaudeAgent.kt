@@ -10,6 +10,7 @@ import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
 import com.anthropic.models.messages.TextBlockParam
 import com.anthropic.models.messages.ToolResultBlockParam
+import com.nova.agent.core.ContextText
 import com.nova.agent.core.EventLog
 import com.nova.agent.core.NovaEvent
 import com.nova.agent.exec.ActionExecutor
@@ -46,9 +47,32 @@ class ClaudeAgent(
             .build()
     )
 
+    /** The last few exchanges in plain words, to go on from when the conversation starts over. */
+    private val recent = ArrayDeque<Pair<String, String>>()
+    private val meter by lazy {
+        ContextMeter(ContextMeter.bound(SystemPrompt.TEXT) + registry.definitions.sumOf { ContextMeter.bound(it.toString()) })
+    }
+
     fun resetConversation() {
         synchronized(history) { history.clear() }
+        recent.clear()
+        meter.startOver()
         session.reset()
+    }
+
+    /**
+     * Keeps every request well under 100,000 tokens: a long conversation starts over with only its
+     * last exchanges. What ActionPolicy knows about the session (private or outside text was seen) stays.
+     */
+    private fun startOverIfLong(next: String) {
+        if (history.isNotEmpty() && meter.size + ContextMeter.bound(next) <= RESTART_AT) return
+        if (history.isNotEmpty()) log.info("Conversation starts over at ${meter.size} tokens")
+        history.clear()
+        meter.startOver()
+    }
+
+    private fun recap(): String = if (recent.isEmpty()) "" else recent.joinToString("\n", "<earlier>\n", "\n</earlier>\n") { (user, nova) ->
+        "user: $user\nyou: $nova"
     }
 
     /**
@@ -63,12 +87,25 @@ class ClaudeAgent(
         session.beginTurn()
         session.addUserWords(userWords)
         if (untrusted) session.markPersonal()
+        val asked = ContextMeter.clip(userContent, MAX_USER_TOKENS)
+        startOverIfLong(asked)
         val rollbackTo = history.size
-        history += MessageParam.ofUser(userContent)
+        val sizeBefore = meter.size
+        val message = if (history.isEmpty()) recap() + asked else asked
+        meter.add(message)
+        history += MessageParam.ofUser(message)
+        fun undo() {
+            truncate(rollbackTo)
+            meter.backTo(sizeBefore)
+        }
 
         val sources = LinkedHashSet<String>()
         try {
             repeat(MAX_STEPS) {
+                if (meter.size + MAX_TOKENS > ContextMeter.HARD_LIMIT) {
+                    undo()
+                    return@withContext AgentReply("Sorry, that was too much at once. Please ask for less.", "too_long")
+                }
                 val response = call(anthropic)
                 val stop = response.stopReason().orElse(null)
 
@@ -79,12 +116,12 @@ class ClaudeAgent(
                     }
                     StopReason.REFUSAL -> {
                         // Don't keep a refused exchange in history; it would colour the next turns.
-                        truncate(rollbackTo)
+                        undo()
                         return@withContext AgentReply("Sorry, I can't help with that.", "refusal")
                     }
                     StopReason.MAX_TOKENS -> {
                         // A cut-off turn may end in a half-written tool call we must not run.
-                        truncate(rollbackTo)
+                        undo()
                         val partial = textOf(response)
                         return@withContext AgentReply(partial.ifBlank { "Sorry, that took too long. Please try again." }, "max_tokens", sources.toList())
                     }
@@ -98,16 +135,19 @@ class ClaudeAgent(
                             response.toParam()
                         }
                         lastActivity = System.currentTimeMillis()
-                        return@withContext AgentReply(textOf(response).ifBlank { "Done." }, stop?.toString() ?: "unknown", sources.toList())
+                        val reply = textOf(response).ifBlank { "Done." }
+                        recent.addLast(ContextText.clean(userWords.firstOrNull().orEmpty(), MAX_RECENT_CHARS) to ContextText.clean(reply, MAX_RECENT_CHARS))
+                        while (recent.size > MAX_RECENT) recent.removeFirst()
+                        return@withContext AgentReply(reply, stop?.toString() ?: "unknown", sources.toList())
                     }
                 }
             }
             lastActivity = System.currentTimeMillis()
-            truncate(rollbackTo)
+            undo()
             AgentReply("Sorry, I couldn't finish that.", "step_limit")
         } catch (e: Exception) {
             // Never leave a dangling user turn or an unanswered tool_use in history.
-            truncate(rollbackTo)
+            undo()
             if (e is kotlinx.coroutines.CancellationException) throw e
             log.error("Claude: ${e.javaClass.simpleName}: ${e.message}")
             AgentReply(errorMessage(e), "error")
@@ -130,6 +170,10 @@ class ClaudeAgent(
         val response = anthropic.async().messages().create(params).await()
         log.add(NovaEvent.Stage("claude", (System.nanoTime() - start) / 1_000_000))
         val usage = response.usage()
+        meter.counted(
+            usage.inputTokens() + usage.cacheReadInputTokens().orElse(0L) + usage.cacheCreationInputTokens().orElse(0L),
+            usage.outputTokens(),
+        )
         log.add(
             NovaEvent.Claude(
                 stopReason = response.stopReason().map { it.toString() }.orElse("?"),
@@ -143,21 +187,27 @@ class ClaudeAgent(
     }
 
     /** Runs every tool_use block and returns all results in one user message, as the API expects. */
-    private suspend fun runTools(response: Message, host: InteractionHost, sources: MutableSet<String>): List<ContentBlockParam> =
-        response.content().mapNotNull { it.toolUse().orElse(null) }.map { use ->
+    private suspend fun runTools(response: Message, host: InteractionHost, sources: MutableSet<String>): List<ContentBlockParam> {
+        val uses = response.content().mapNotNull { it.toolUse().orElse(null) }
+        return uses.map { use ->
             @Suppress("UNCHECKED_CAST")
             val input = runCatching { use._input().convert(Map::class.java) as Map<*, *> }.getOrDefault(emptyMap<String, Any>())
             // The host talks to SpeechRecognizer/TTS/UI state: run tools on the main thread.
             val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, host, session) }
             sources += outcome.sources
+            // Several results in one go share what is left, so together they still fit.
+            val room = (ContextMeter.HARD_LIMIT - MAX_TOKENS - meter.size) / 2
+            val text = ContextMeter.clip(outcome.text, room.coerceIn(MIN_RESULT_TOKENS, MAX_RESULT_TOKENS))
+            meter.add(text)
             ContentBlockParam.ofToolResult(
                 ToolResultBlockParam.builder()
                     .toolUseId(use.id())
-                    .content(outcome.text)
+                    .content(text)
                     .isError(outcome.isError)
                     .build()
             )
         }
+    }
 
     private fun textOf(response: Message): String =
         PlainText.of(response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString(" "))
@@ -194,6 +244,13 @@ class ClaudeAgent(
         const val MODEL = "claude-haiku-5-5"
         private const val MAX_TOKENS = 2048L
         private const val MAX_STEPS = 8
+        /** A new turn starts the conversation over when it would begin above this. */
+        private const val RESTART_AT = 50_000L
+        private const val MAX_USER_TOKENS = 30_000L
+        private const val MAX_RESULT_TOKENS = 20_000L
+        private const val MIN_RESULT_TOKENS = 200L
+        private const val MAX_RECENT = 4
+        private const val MAX_RECENT_CHARS = 500
         private const val SESSION_TIMEOUT_MS = 3 * 60_000L
     }
 }

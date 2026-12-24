@@ -22,8 +22,11 @@ class MicRouter(context: Context, private val log: EventLog) {
 
     /** Returns the device to prefer on AudioRecord, or null for the built-in mic. */
     suspend fun useHeadsetMic(route: AudioRouteState): AudioDeviceInfo? {
-        val mic = route.headsetMic ?: return null
-        if (!route.isBluetoothMic) return mic
+        val mic = route.headsetMic
+        if (mic == null || !route.isBluetoothMic) {
+            releaseHeadsetLink() // left from Bluetooth earphones that are gone or no longer in use
+            return mic
+        }
         // setCommunicationDevice only accepts *output* devices from availableCommunicationDevices;
         // [mic] is the input side of the same headset, so find its matching sink.
         val sink = audioManager.availableCommunicationDevices.firstOrNull {

@@ -68,9 +68,10 @@ class TaskBudget(
     }
 
     companion object {
-        const val MAX_STEPS = 25
-        const val MAX_MILLIS = 2 * 60_000L
+        /** Enough for a grocery list of about ten things (search, type, add for each). */
+        const val MAX_STEPS = 40
+        const val MAX_MILLIS = 4 * 60_000L
         /** Hard limit with waits for the user included: accessibility is on all this time. */
-        const val MAX_TOTAL_MINUTES = 5L
+        const val MAX_TOTAL_MINUTES = 10L
     }
 }

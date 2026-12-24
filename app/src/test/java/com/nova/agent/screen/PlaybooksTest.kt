@@ -1,6 +1,7 @@
 package com.nova.agent.screen
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,12 @@ class PlaybooksTest {
         assertEquals("Groceries", Playbooks.select(null, null, "add milk to my Zepto cart")?.app)
     }
 
+    @Test fun `words in the task only bring in hints for the kind of app, never for another app`() {
+        assertNull(Playbooks.select("com.example.shop", "Corner Shop", "find a snake plant in the web shop"))
+        assertEquals("Groceries", Playbooks.select("com.example.shop", "Corner Shop", "add milk from groceries")?.app)
+        assertEquals("Chrome", Playbooks.select("com.android.launcher3", "Launcher", "open the BBC website")?.app)
+    }
+
     @Test fun `camel-case names match as one word, and words don't match inside others`() {
         assertEquals("WhatsApp", Playbooks.select(null, "WhatsApp Business", "")?.app)
         assertNull(Playbooks.select(null, "Coca-Cola Store", "check the rewards"))
@@ -38,6 +45,11 @@ class PlaybooksTest {
             val book = Playbooks.all.first { it.app == name }
             assertTrue(name, book.hints.any { "Stop" in it || "Never" in it })
         }
+    }
+
+    @Test fun `only apps known by package to show nothing private skip the read-aloud question`() {
+        for (pkg in listOf("com.zeptoconsumerapp", "in.swiggy.android", "com.ubercab", "com.google.android.apps.maps")) assertTrue(pkg, Playbooks.nothingPersonal(pkg))
+        for (pkg in listOf("com.whatsapp", "com.google.android.gm", "com.instagram.android", "com.android.chrome", "com.unknown", null)) assertFalse("$pkg", Playbooks.nothingPersonal(pkg))
     }
 
     @Test fun `rendered as a tagged list`() {

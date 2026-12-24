@@ -79,7 +79,7 @@ sealed class ToolPlan {
     ) : ToolPlan()
 
     /** Ask the user a question; their answer becomes the tool result. */
-    data class AskUser(val question: String) : ToolPlan()
+    data class AskUser(val question: String, val options: List<String> = emptyList()) : ToolPlan()
 
     /** Nothing to do on the phone; return this to Claude (e.g. "two apps match"). */
     data class Answer(val outcome: ToolOutcome) : ToolPlan()
@@ -112,6 +112,9 @@ class ToolInput(private val values: Map<*, *>) {
         is String -> v.trim().toIntOrNull()
         else -> null
     }
+    /** A list of texts, blanks dropped; empty when missing or not a list. */
+    fun strings(key: String): List<String> =
+        (values[key] as? List<*>)?.filterIsInstance<String>()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
     /** A list of objects (create_routine's steps); null when missing or not a list. */
     fun objects(key: String): List<Map<*, *>>? = (values[key] as? List<*>)?.filterIsInstance<Map<*, *>>()
     override fun toString(): String = values.entries.joinToString(", ") { "${it.key}=${it.value}" }

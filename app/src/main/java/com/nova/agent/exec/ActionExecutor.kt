@@ -38,9 +38,12 @@ class ActionExecutor(
         val outcome = when (val plan = tool.plan(toolInput)) {
             is ToolPlan.Answer -> plan.outcome.let { if (it.status == OutcomeStatus.DONE) it.copy(status = OutcomeStatus.NOT_RUN) else it }
             is ToolPlan.AskUser -> {
-                val answer = host.askUser(plan.question)
+                val answer = host.askUser(plan.question, plan.options)
                 if (answer == null) ToolOutcome("The user did not answer.", status = OutcomeStatus.NOT_RUN)
-                else ToolOutcome("The user answered: $answer", status = OutcomeStatus.NOT_RUN).also { session.addUserWords(listOf(answer)) }
+                else ToolOutcome("The user answered: $answer", status = OutcomeStatus.NOT_RUN).also {
+                    // An option the user only picked is Claude's wording (or the screen's), not the user's own words.
+                    if (plan.options.none { option -> option.equals(answer.trim(), ignoreCase = true) }) session.addUserWords(listOf(answer))
+                }
             }
             is ToolPlan.Action -> runAction(plan, host, session)
         }
@@ -61,7 +64,14 @@ class ActionExecutor(
         conversation.add(ChatMessage(ChatRole.POLICY, "${decision::class.simpleName}: ${plan.request.summary} — ${decision.reason}"))
 
         when (decision) {
-            is PolicyDecision.Deny -> return ToolOutcome(
+            is PolicyDecision.Deny -> return if (decision.nearby) ToolOutcome(
+                "NOT DONE: that element has words about paying on or right next to it (${decision.reason}), so the phone didn't use it. " +
+                    "If this is the step that pays or places the order, stop here and report. If not, use another element: " +
+                    "the item's title or picture, its own Add button, or scroll so it stands alone.",
+                isError = true,
+                status = OutcomeStatus.FORBIDDEN,
+                userSummary = decision.message,
+            ) else ToolOutcome(
                 "REFUSED by the phone's safety policy (${decision.reason}). Tell the user exactly: \"${decision.message}\" " +
                     "Do not retry or look for another way to do it.",
                 isError = true,

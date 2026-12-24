@@ -40,6 +40,72 @@ class ScreenFlattenerTest {
         assertEquals(listOf("Shown", "Also shown"), snap.nodes.map { it.label })
     }
 
+    @Test fun `visible things inside a hidden or empty container are listed`() {
+        // React Native draws a header in a wrapper that has no size, or that counts as hidden.
+        val search = ScreenNode(className = "android.widget.EditText", contentDesc = "Search", editable = true, clickable = true, bounds = Bounds(180, 212, 857, 273))
+        val back = ScreenNode(className = "android.widget.Button", contentDesc = "Back", clickable = true, bounds = Bounds(86, 210, 152, 277))
+        for (wrapper in listOf(
+            ScreenNode(className = "android.view.ViewGroup", bounds = Bounds(0, 0, 1080, 0), children = listOf(back, search)),
+            ScreenNode(className = "android.view.ViewGroup", bounds = Bounds(0, 0, 1080, 300), visible = false, children = listOf(back, search)),
+        )) {
+            val snap = flatten(root(text("Recent searches"), wrapper, text("eggs"), text("cookies")))
+            assertEquals(listOf("Recent searches", "Back", "Search", "eggs", "cookies"), snap.nodes.map { it.label })
+        }
+    }
+
+    @Test fun `a hidden container is never what a tap clicks`() {
+        val wrapper = ScreenNode(className = "android.view.ViewGroup", clickable = true, visible = false, bounds = Bounds(0, 0, 1080, 300), children = listOf(text("Offer")))
+        assertNull(flatten(root(wrapper, text("a"), text("b"))).nodes.first { it.label == "Offer" }.clickTarget)
+    }
+
+    @Test fun `a hidden text box is listed only where the app draws its text`() {
+        fun box(b: Bounds) = ScreenNode(className = "android.widget.EditText", contentDesc = "Search", editable = true, clickable = true, visible = false, bounds = b)
+        val drawn = text("curd", Bounds(180, 209, 763, 276))
+        val covered = flatten(root(box(Bounds(180, 209, 763, 276)), drawn, text("a"), text("b")))
+        val field = covered.nodes.first { it.role == "field" }
+        assertTrue("curd" in field.neighbours)
+        // A page kept alive behind this one: nothing is drawn where its box is.
+        assertTrue(flatten(root(box(Bounds(0, 900, 1080, 1000)), drawn, text("a"), text("b"))).nodes.none { it.role == "field" })
+    }
+
+    @Test fun `texts that only repeat what is around them are not sent, but the policy still has them`() {
+        val bar = ScreenNode(className = "android.view.ViewGroup", contentDesc = "Shop for, \u20b9149", bounds = Bounds(0, 2000, 1080, 2100),
+            children = listOf(text("Shop for", Bounds(50, 2010, 200, 2060)), text("\u20b9149", Bounds(210, 2010, 300, 2060))))
+        val snap = flatten(root(bar, text("Home", Bounds(0, 2200, 100, 2250)), text("Shop for", Bounds(0, 100, 200, 150))))
+        assertEquals(4, snap.nodes.count { "Shop for" in it.label || "149" in it.label })
+        assertEquals("only the bar and the title elsewhere", 2, snap.rendered.lines().count { "Shop for" in it })
+    }
+
+    @Test fun `ids lose the codes that cost tokens and say nothing`() {
+        assertEquals("product-card-add-button", ScreenFlattener.shortId("product-card-add-button4b0a3db9-bb0f-49d4-bdf3-2c39db3b1e05"))
+        assertEquals("homepage-search-box", ScreenFlattener.shortId("homepage-search-box"))
+        assertNull(ScreenFlattener.shortId("4b0a3db9-bb0f-49d4-bdf3-2c39db3b1e05"))
+    }
+
+    @Test fun `positions are the middle of the element in the picture's pixels`() {
+        val frame = Frame(left = 0, top = 100, scale = 0.5f)
+        val node = text("Hello", Bounds(200, 300, 400, 500))
+        assertTrue(ScreenFlattener.line(flatten(root(node, text("a"), text("b"))).nodes[0], frame).endsWith("@150,150"))
+        assertEquals(300 to 400, frame.toScreen(150, 150))
+    }
+
+    @Test fun `a list with holes says so`() {
+        val snap = ScreenFlattener.flatten(root(text("a"), text("b"), text("c")), "com.app", "App", 1080, 2400, gaps = ReadGaps(missing = 3))
+        assertTrue(snap.rendered.contains("incomplete"))
+    }
+
+    @Test fun `text only in the picture is listed without a number`() {
+        val card = ScreenNode(className = "android.view.ViewGroup", clickable = true, contentDesc = "Bread", bounds = Bounds(0, 800, 500, 1600))
+        val snap = flatten(root(card, text("a"), text("b")))
+        val seen = SeenOnly.render(snap, listOf(
+            SeenText("Search for bread", Bounds(180, 200, 700, 260), 0),
+            SeenText("ZERO MAIDA", Bounds(100, 900, 300, 940), 1), // printed on the product
+        ))
+        assertTrue(seen, seen.contains("seen \"Search for bread\" @440,230"))
+        assertFalse(seen.contains("MAIDA"))
+        assertEquals("", SeenOnly.render(snap, emptyList()))
+    }
+
     @Test fun `a control nested in a row keeps its own ref`() {
         val delete = ScreenNode(className = "android.widget.ImageButton", contentDesc = "Delete", clickable = true, bounds = Bounds(900, 100, 1000, 200))
         val row = ScreenNode(
@@ -50,6 +116,8 @@ class ScreenFlattenerTest {
         assertEquals("Draft", snap.nodes[0].label)
         assertEquals("Delete", snap.nodes[1].label)
         assertEquals("icon-button", snap.nodes[1].role)
+        assertEquals(1, snap.nodes[1].inside)
+        assertTrue(ScreenFlattener.line(snap.nodes[1]).contains(" in [1] "))
     }
 
     @Test fun `plain text inside a clickable ancestor taps the ancestor`() {
@@ -87,7 +155,7 @@ class ScreenFlattenerTest {
         val sw = ScreenNode(className = "android.widget.Switch", text = "Dark theme", checkable = true, checked = true,
             viewId = "com.android.settings:id/switch_widget", bounds = Bounds(0, 300, 1080, 400))
         val snap = flatten(root(sw, text("Display"), text("Brightness")))
-        assertEquals("[1] switch \"Dark theme\" id=switch_widget {tap,on} (0,300,1080,400)", ScreenFlattener.line(snap.nodes[0]))
+        assertEquals("[1] switch \"Dark theme\" id=switch_widget {tap,on} @540,350", ScreenFlattener.line(snap.nodes[0]))
     }
 
     @Test fun `fields show hint, edit and password flags`() {

@@ -16,8 +16,16 @@ import kotlinx.coroutines.flow.stateIn
 
 enum class ModeOverride { AUTO, EARPHONE, PHONE }
 
-/** Which mic hears the wake word while in Earphone mode with a Bluetooth headset. */
-enum class EarphoneWakeMic { HEADSET, PHONE }
+/**
+ * Which mic hears the wake word while in Earphone mode with a Bluetooth headset. The headset mic
+ * needs the call link all the time Nova waits, and many earbuds then treat taps as call controls.
+ */
+enum class EarphoneWakeMic {
+    HEADSET, PHONE;
+
+    /** A wired headset has no call link to hold open, so its own mic is always used. */
+    fun usesHeadset(bluetooth: Boolean): Boolean = !bluetooth || this == HEADSET
+}
 
 /** How SpeechRecognizer gets its audio. */
 enum class RecognizerAudio { DIRECT, SHARED }
@@ -26,7 +34,7 @@ data class NovaSettings(
     val modeOverride: ModeOverride = ModeOverride.AUTO,
     val earphoneSensitivity: Float = 0.6f,
     val phoneSensitivity: Float = 0.5f,
-    val earphoneWakeMic: EarphoneWakeMic = EarphoneWakeMic.HEADSET,
+    val earphoneWakeMic: EarphoneWakeMic = EarphoneWakeMic.PHONE,
     val recognizerAudio: RecognizerAudio = RecognizerAudio.DIRECT,
     val speakTextRepliesInEarphone: Boolean = true,
     val speakTextRepliesInPhone: Boolean = false,
@@ -82,7 +90,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         modeOverride = enumOr(p[MODE], ModeOverride.AUTO),
         earphoneSensitivity = p[EAR_SENS] ?: 0.6f,
         phoneSensitivity = p[PHONE_SENS] ?: 0.5f,
-        earphoneWakeMic = enumOr(p[EAR_WAKE_MIC], EarphoneWakeMic.HEADSET),
+        earphoneWakeMic = enumOr(p[EAR_WAKE_MIC], EarphoneWakeMic.PHONE),
         recognizerAudio = enumOr(p[RECOGNIZER_AUDIO], RecognizerAudio.DIRECT),
         speakTextRepliesInEarphone = p[SPEAK_EAR] ?: true,
         speakTextRepliesInPhone = p[SPEAK_PHONE] ?: false,
@@ -104,7 +112,8 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         // Not Porcupine's "earphone_sensitivity" and "phone_sensitivity": another scale.
         val EAR_SENS = floatPreferencesKey("wake_sensitivity_earphone")
         val PHONE_SENS = floatPreferencesKey("wake_sensitivity_phone")
-        val EAR_WAKE_MIC = stringPreferencesKey("earphone_wake_mic")
+        // Not "earphone_wake_mic": every save wrote its old default (HEADSET), which broke earbud taps.
+        val EAR_WAKE_MIC = stringPreferencesKey("bluetooth_wake_mic")
         val RECOGNIZER_AUDIO = stringPreferencesKey("recognizer_audio")
         val SPEAK_EAR = booleanPreferencesKey("speak_text_earphone")
         val SPEAK_PHONE = booleanPreferencesKey("speak_text_phone")

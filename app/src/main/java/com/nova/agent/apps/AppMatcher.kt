@@ -37,6 +37,8 @@ object AppMatcher {
 
         val top = good.first()
         val rivals = good.drop(1).filter { top.score - it.score < CLEAR_WINNER_GAP }
+        // Two apps with the very same name: nobody could say which one they mean, so asking is no use.
+        if (rivals.isNotEmpty() && rivals.all { it.app.label.equals(top.app.label, ignoreCase = true) }) return AppMatchResult.Unique(top)
         return when {
             rivals.isEmpty() && top.score >= STRONG -> AppMatchResult.Unique(top)
             rivals.isEmpty() && good.size == 1 -> AppMatchResult.Unique(top)

@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -145,7 +146,11 @@ fun PromptBar(prompt: PendingPrompt?, onAnswer: (PromptAnswer) -> Unit) {
                 }
                 is PendingPrompt.CancelWindow ->
                     NovaButton("Cancel", { onAnswer(PromptAnswer.Cancel) }, Modifier.fillMaxWidth(), Tone.Danger, NovaIcons.Close)
-                is PendingPrompt.Question -> Hint("Type your answer below, or say it")
+                is PendingPrompt.Question -> {
+                    val listening by p.listening.collectAsState()
+                    p.options.forEach { NovaButton(it, { onAnswer(PromptAnswer.Text(it)) }, Modifier.fillMaxWidth(), Tone.Tonal) }
+                    Hint(if (listening) "Listening. Say your answer, or type it below" else "Type your answer below")
+                }
             }
         }
     }

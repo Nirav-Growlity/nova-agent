@@ -89,8 +89,10 @@ object UserTurn {
                 append("</speech>")
             }
             is UserInput.Typed -> {
-                append("<typed>").append(input.text)
-                input.shared?.let { append("\n<shared>\n").append(it).append("\n</shared>") }
+                append("<typed>").append(input.text.take(MAX_TYPED))
+                input.shared?.let {
+                    append("\n<shared>\n").append(ContextMeter.clip(it, MAX_SHARED_TOKENS)).append("\n</shared>")
+                }
                 append("</typed>")
             }
         }
@@ -113,6 +115,9 @@ object UserTurn {
     private fun c(text: String) = ContextText.clean(text, MAX_ITEM)
 
     private const val MAX_ITEM = 200
+    private const val MAX_TYPED = 4_000
+    /** About 2,000 words of shared text. A whole article would make every later step cost more. */
+    private const val MAX_SHARED_TOKENS = 12_000L
 
     fun renderSpeechAnswer(hypotheses: List<Hypothesis>): String =
         if (hypotheses.size == 1) "\"${hypotheses[0].text}\""

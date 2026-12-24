@@ -76,7 +76,7 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
             Segmented(EarphoneWakeMic.entries, s.earphoneWakeMic, {
                 if (it == EarphoneWakeMic.HEADSET) "Headset mic" else "Phone mic"
             }, { v -> update { it.copy(earphoneWakeMic = v) } })
-            Hint(if (s.earphoneWakeMic == EarphoneWakeMic.HEADSET) "Music drops to call quality while Nova listens" else "Music is unaffected, Nova listens on the phone")
+            Hint(if (s.earphoneWakeMic == EarphoneWakeMic.HEADSET) "Earbud taps may stop working and music drops to call quality while Nova waits" else "Earbud taps and music work as usual. Nova uses the earbud mic only while you talk to it")
             Eyebrow("Recognizer audio")
             Segmented(RecognizerAudio.entries, s.recognizerAudio, {
                 if (it == RecognizerAudio.DIRECT) "Direct" else "Shared"

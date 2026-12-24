@@ -10,6 +10,7 @@ glance = "1.2.0"
 coroutines = "1.11.0"
 anthropic = "3.25.0"
 sherpaOnnx = "v2.0.4"
+mlkitText = "16.0.1"
 junit = "4.13.2"
 lucide = "2.2.1"
 
@@ -32,6 +33,7 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 anthropic-java = { group = "com.anthropic", name = "anthropic-java", version.ref = "anthropic" }
 sherpa-onnx = { group = "com.github.k2-fsa.sherpa-onnx", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
+mlkit-text-recognition = { group = "com.google.mlkit", name = "text-recognition", version.ref = "mlkitText" }
 lucide-icons = { group = "com.composables", name = "icons-lucide-android", version.ref = "lucide" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

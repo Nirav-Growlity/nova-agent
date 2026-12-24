@@ -48,7 +48,7 @@ class CreateRoutineToolTest {
     private class User(private val yes: Boolean) : InteractionHost {
         val asked = mutableListOf<String>()
         override fun policyContext() = PolicyContext(InputChannel.CHAT, AudioMode.EARPHONE, false, 1f)
-        override suspend fun askUser(question: String): String? = null
+        override suspend fun askUser(question: String, options: List<String>): String? = null
         override suspend fun confirm(prompt: String): Boolean { asked += prompt; return yes }
         override suspend fun cancelWindow(announcement: String) = true
     }

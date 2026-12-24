@@ -13,6 +13,8 @@ class PaymentDenylistTest {
             "Slide to pay", "Swipe to Pay", "Buy now", "Buy Now", "Confirm order", "Confirm payment",
             "Make payment", "Complete purchase", "Add money", "Send money", "btn_placeOrder", "checkoutButton",
             "  pay  ", "Pay via UPI", "Payment options",
+            "Place my order", "Place COD order", "Complete order", "Complete your order", "Submit order", "Confirm your order",
+            "Buy it now", "Finish order", "Make a purchase",
         ).forEach { assertTrue("expected payment: \"$it\"", PaymentDenylist.isPaymentUiText(it)) }
     }
 
@@ -20,7 +22,7 @@ class PaymentDenylistTest {
         listOf(
             "Add to cart", "Add", "Display", "Replay", "Play", "Playlist", "Search", "View cart",
             "Amul Taaza Toned Milk 1 L", "Apply coupon", "Payload", "Spay", "Repayment schedule info",
-            "Order history", "", null,
+            "Order history", "Track your order", "Order placed", "Buy again", "", null,
         ).forEach { assertFalse("expected NOT payment: \"$it\"", PaymentDenylist.isPaymentUiText(it)) }
     }
 

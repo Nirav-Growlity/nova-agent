@@ -17,6 +17,9 @@ object ToolSchema {
     fun boolean(name: String, description: String) =
         Property(name, mapOf("type" to "boolean", "description" to description))
 
+    fun strings(name: String, description: String) =
+        Property(name, mapOf("type" to "array", "description" to description, "items" to mapOf("type" to "string")))
+
     fun enum(name: String, description: String, values: List<String>) =
         Property(name, mapOf("type" to "string", "description" to description, "enum" to values))
 

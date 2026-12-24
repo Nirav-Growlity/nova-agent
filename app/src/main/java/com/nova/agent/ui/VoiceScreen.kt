@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.nova.agent.core.AppGraph
 import com.nova.agent.pipeline.PipelineState
 import com.nova.agent.policy.ActionPolicy
+import com.nova.agent.settings.EarphoneWakeMic
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.voice.speaker.MicKind
 import com.nova.agent.voice.speaker.VoiceCheck
@@ -111,6 +112,14 @@ fun VoiceScreen(graph: AppGraph) {
             }
             ToggleRow("Check my voice", s.voiceCheckEnabled, { v -> scope.launch { graph.settings.update { it.copy(voiceCheckEnabled = v) } } },
                 subtitle = "Ignore commands from anyone who isn't you")
+            // Voiceprints are per mic, and with Bluetooth earphones the phone's mic hears "Hey Nova".
+            if (on && recording == null && !testing && s.earphoneWakeMic == EarphoneWakeMic.PHONE && enrolled.none { it.mic == MicKind.PHONE }) {
+                Notice(
+                    "Nova hears \"Hey Nova\" on the phone's mic, but only knows your voice on the earphone mic. " +
+                        "Until you record it on the phone mic, Nova only does simple things after \"Hey Nova\".",
+                    action = "Record on phone mic",
+                ) { enroll(VoiceProfileKind.PHONE_NORMAL) }
+            }
             if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT) {
                 Notice(
                     "In Direct recognizer mode only the wake word is checked, not the command after it. " +

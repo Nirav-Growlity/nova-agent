@@ -27,7 +27,7 @@ class UnattendedRun(
 
     private val host = object : InteractionHost {
         override fun policyContext(): PolicyContext = context().copy(unattended = true, speakerConfidence = 0f)
-        override suspend fun askUser(question: String): String? = null
+        override suspend fun askUser(question: String, options: List<String>): String? = null
         override suspend fun confirm(prompt: String): Boolean = false
         override suspend fun cancelWindow(announcement: String): Boolean = false
     }

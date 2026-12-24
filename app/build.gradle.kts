@@ -15,7 +15,8 @@ android {
         versionName = "0.7.0"
         // The Nord 6 (and every phone Nova targets) is arm64. Dropping the other ABIs keeps the
         // native libraries of sherpa-onnx and ONNX Runtime from tripling the APK.
-        ndk { abiFilters += "arm64-v8a" }
+        // For an emulator on a PC: ./gradlew assembleDebug -PnovaAbi=x86_64
+        ndk { abiFilters += providers.gradleProperty("novaAbi").getOrElse("arm64-v8a") }
     }
 
     buildTypes {
@@ -87,6 +88,8 @@ dependencies {
 
     implementation(libs.anthropic.java)
     implementation(libs.sherpa.onnx)
+    // Reads the words in a screenshot on the phone, so the policy sees a drawn "Pay" button.
+    implementation(libs.mlkit.text.recognition)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

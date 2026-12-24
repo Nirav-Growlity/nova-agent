@@ -53,6 +53,14 @@ class AppMatcherTest {
         assertTrue(labels.containsAll(listOf("Instagram", "Instagram Lite")))
     }
 
+    @Test fun `two apps with the very same name are not asked about`() {
+        val twins = apps + LaunchableApp("Zepto", "com.example.zepto")
+        val r = AppMatcher.match("zepto", twins)
+        assertEquals("Zepto", (r as AppMatchResult.Unique).match.app.label)
+        // A rival with another name still is.
+        assertTrue(AppMatcher.match("insta", twins + LaunchableApp("Instagram", "com.example.insta")) is AppMatchResult.Ambiguous)
+    }
+
     @Test fun `insta resolves when there is only one Instagram`() {
         val r = AppMatcher.match("insta", apps.filter { it.label != "Instagram Lite" })
         assertEquals("Instagram", (r as AppMatchResult.Unique).match.app.label)

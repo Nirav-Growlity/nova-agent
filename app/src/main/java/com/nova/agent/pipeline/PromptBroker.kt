@@ -17,8 +17,11 @@ sealed class PendingPrompt(val text: String) {
     /** Lets a notification button prove it was drawn for *this* prompt, not an earlier one. */
     val id: Int = nextId.incrementAndGet()
     internal val answer = CompletableDeferred<PromptAnswer>()
+    /** True while the mic is open for the answer, so the screen can say so. */
+    val listening = MutableStateFlow(false)
 
-    class Question(text: String) : PendingPrompt(text)
+    /** [options]: possible answers to show as buttons. */
+    class Question(text: String, val options: List<String> = emptyList()) : PendingPrompt(text)
     class Confirm(text: String) : PendingPrompt(text)
     class CancelWindow(text: String, val deadlineMillis: Long) : PendingPrompt(text)
 
@@ -59,7 +62,7 @@ class PromptBroker {
             is PendingPrompt.Question -> PromptAnswer.Text(text)
             is PendingPrompt.Confirm -> when {
                 Replies.isNo(listOf(text)) -> PromptAnswer.No
-                Replies.isYes(listOf(text)) -> PromptAnswer.Yes
+                Replies.isYes(listOf(text), prompt.text) -> PromptAnswer.Yes
                 else -> PromptAnswer.No
             }
             is PendingPrompt.CancelWindow -> if (Replies.isCancel(listOf(text))) PromptAnswer.Cancel else return false
