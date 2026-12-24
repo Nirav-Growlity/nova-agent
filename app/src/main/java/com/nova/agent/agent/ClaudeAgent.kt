@@ -53,9 +53,16 @@ class ClaudeAgent(
         ContextMeter(ContextMeter.bound(SystemPrompt.TEXT) + registry.definitions.sumOf { ContextMeter.bound(it.toString()) })
     }
 
+    /** What the user cut short, for the next request. */
+    private val interruption = Interruption()
+
+    /** The user talked over the reply (or tapped it away) before it was fully spoken. */
+    fun replyCutOff() = interruption.replyCutOff()
+
     fun resetConversation() {
         synchronized(history) { history.clear() }
         recent.clear()
+        interruption.clear()
         meter.startOver()
         session.reset()
     }
@@ -91,12 +98,16 @@ class ClaudeAgent(
         startOverIfLong(asked)
         val rollbackTo = history.size
         val sizeBefore = meter.size
-        val message = if (history.isEmpty()) recap() + asked else asked
+        val message = (if (history.isEmpty()) recap() else "") + interruption.note() + asked
+        interruption.begin(userWords.firstOrNull().orEmpty())
         meter.add(message)
         history += MessageParam.ofUser(message)
         fun undo() {
             truncate(rollbackTo)
             meter.backTo(sizeBefore)
+            interruption.failed()
+            // The next request still belongs to this conversation, and to the note on what is already done.
+            lastActivity = System.currentTimeMillis()
         }
 
         val sources = LinkedHashSet<String>()
@@ -135,6 +146,7 @@ class ClaudeAgent(
                             response.toParam()
                         }
                         lastActivity = System.currentTimeMillis()
+                        interruption.settled()
                         val reply = textOf(response).ifBlank { "Done." }
                         recent.addLast(ContextText.clean(userWords.firstOrNull().orEmpty(), MAX_RECENT_CHARS) to ContextText.clean(reply, MAX_RECENT_CHARS))
                         while (recent.size > MAX_RECENT) recent.removeFirst()
@@ -142,13 +154,15 @@ class ClaudeAgent(
                     }
                 }
             }
-            lastActivity = System.currentTimeMillis()
             undo()
             AgentReply("Sorry, I couldn't finish that.", "step_limit")
         } catch (e: Exception) {
             // Never leave a dangling user turn or an unanswered tool_use in history.
             undo()
-            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e is kotlinx.coroutines.CancellationException) {
+                interruption.cutShort()
+                throw e
+            }
             log.error("Claude: ${e.javaClass.simpleName}: ${e.message}")
             AgentReply(errorMessage(e), "error")
         }
@@ -189,11 +203,16 @@ class ClaudeAgent(
     /** Runs every tool_use block and returns all results in one user message, as the API expects. */
     private suspend fun runTools(response: Message, host: InteractionHost, sources: MutableSet<String>): List<ContentBlockParam> {
         val uses = response.content().mapNotNull { it.toolUse().orElse(null) }
+        val watched = object : InteractionHost by host {
+            override fun onActionEvent(text: String) { interruption.acting(); host.onActionEvent(text) }
+        }
         return uses.map { use ->
             @Suppress("UNCHECKED_CAST")
             val input = runCatching { use._input().convert(Map::class.java) as Map<*, *> }.getOrDefault(emptyMap<String, Any>())
             // The host talks to SpeechRecognizer/TTS/UI state: run tools on the main thread.
-            val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, host, session) }
+            interruption.started(use.name(), input)
+            val outcome = withContext(Dispatchers.Main) { executor.run(use.name(), input, watched, session) }
+            interruption.finished(use.name(), outcome)
             sources += outcome.sources
             // Several results in one go share what is left, so together they still fit.
             val room = (ContextMeter.HARD_LIMIT - MAX_TOKENS - meter.size) / 2

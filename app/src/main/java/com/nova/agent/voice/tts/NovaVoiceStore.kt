@@ -1,7 +1,7 @@
 package com.nova.agent.voice.tts
 
 import com.nova.agent.core.EventLog
-import com.nova.agent.voice.whisper.toHex
+import com.nova.agent.voice.stt.toHex
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException

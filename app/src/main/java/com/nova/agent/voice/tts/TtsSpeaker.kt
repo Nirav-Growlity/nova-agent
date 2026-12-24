@@ -51,6 +51,7 @@ class TtsSpeaker(
         return supervisorScope {
             val job = async(Dispatchers.Default, CoroutineStart.LAZY) { say(text, volume.coerceIn(0.05f, 1f), attributes, voice) }
             current.getAndSet(job)?.cancel()
+            nova.hold(false)
             focus.duck()
             try {
                 job.await()
@@ -82,6 +83,12 @@ class TtsSpeaker(
         }
         return android.speak(rest, volume, attributes)
     }
+
+    /**
+     * Holds the sound (someone may be talking over it) or lets it go on where it stopped. Android's
+     * own voice can't pause and keeps talking.
+     */
+    fun hold(on: Boolean) = nova.hold(on)
 
     /** Cuts the sound at once; the waiting [speak] returns false. The focus is free when this returns. */
     fun stop() {

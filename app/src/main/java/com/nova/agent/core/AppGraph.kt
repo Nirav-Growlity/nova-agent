@@ -60,7 +60,10 @@ import com.nova.agent.tools.CancelReminderTool
 import com.nova.agent.tools.ListRemindersTool
 import com.nova.agent.tools.MediaControlTool
 import com.nova.agent.tools.OpenAppTool
+import com.nova.agent.tools.FindVideosTool
+import com.nova.agent.tools.FoundVideos
 import com.nova.agent.tools.PlayMusicTool
+import com.nova.agent.tools.PlayVideoTool
 import com.nova.agent.tools.ReadNotificationsTool
 import com.nova.agent.tools.RememberCorrectionTool
 import com.nova.agent.tools.SendSmsTool
@@ -76,6 +79,7 @@ import com.nova.agent.tools.TorchTool
 import com.nova.agent.tools.UseAppTool
 import com.nova.agent.tools.WebSearchTool
 import com.nova.agent.web.WebSearch
+import com.nova.agent.web.YouTubeSearch
 import com.nova.agent.voice.speaker.SpeakerModel
 import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
@@ -83,13 +87,14 @@ import com.nova.agent.voice.speaker.VoiceMic
 import com.nova.agent.voice.speaker.VoiceProfileStore
 import com.nova.agent.voice.speaker.VoiceprintVerifier
 import com.nova.agent.voice.stt.AndroidSpeechToText
+import com.nova.agent.voice.stt.ListenModelStore
+import com.nova.agent.voice.stt.OnDeviceSpeechToText
+import com.nova.agent.voice.stt.SpeechDetector
 import com.nova.agent.voice.tts.AndroidVoice
 import com.nova.agent.voice.tts.NovaVoice
 import com.nova.agent.voice.tts.NovaVoiceModel
 import com.nova.agent.voice.tts.NovaVoiceStore
 import com.nova.agent.voice.tts.TtsSpeaker
-import com.nova.agent.voice.whisper.WhisperModelStore
-import com.nova.agent.voice.whisper.WhisperSpeechToText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -102,7 +107,7 @@ import java.time.ZoneId
 /**
  * Hand-wired dependency graph (no DI framework). Everything lives for the life of the process;
  * the pipeline is app-scoped so text channels work even when the voice service is off.
- * Later milestones plug in here: the voice check (M2), Whisper STT and its model store (M3),
+ * Later milestones plug in here: the voice check (M2), on-device speech recognition and its model store (M3),
  * phone-action tools and learned corrections (M4), the any-app loop (M5), memory and routines (M6),
  * routine triggers (M7).
  */
@@ -200,6 +205,8 @@ class AppGraph(context: Context) {
         override fun now(): LocalDateTime = LocalDateTime.now()
     }
 
+    private val foundVideos = FoundVideos()
+
     /** Fixed order: the tools block is part of the cached prompt prefix. */
     val tools: ToolRegistry = ToolRegistry(
         listOf(
@@ -232,6 +239,8 @@ class AppGraph(context: Context) {
             TorchTool(app),
             SetVolumeTool(app),
             WebSearchTool(WebSearch(log = log::info), enabled = { settings.current.liveAnswers }),
+            FindVideosTool(YouTubeSearch(log = log::info), foundVideos),
+            PlayVideoTool(installedApps, launcher, foundVideos),
         )
     )
     val pins = PlacePinStore(app.filesDir, scope, log)
@@ -248,8 +257,8 @@ class AppGraph(context: Context) {
     private val speakerModel = SpeakerModel(app, log)
     val verifier = VoiceprintVerifier(speakerModel, voiceprints, settings, log)
 
-    val whisperModels = WhisperModelStore(app, scope, log)
-    val whisperStt = WhisperSpeechToText(whisperModels, log)
+    val listenModel = ListenModelStore(app, scope, log)
+    val ownStt = OnDeviceSpeechToText(listenModel, scope, log)
 
     val pipeline: NovaPipeline = NovaPipeline(
         context = app,
@@ -260,7 +269,8 @@ class AppGraph(context: Context) {
         focus = audioFocus,
         verifier = verifier,
         stt = AndroidSpeechToText(app, log),
-        whisperStt = whisperStt,
+        ownStt = ownStt,
+        detector = SpeechDetector(app, log),
         tts = tts,
         agent = agent,
         apps = installedApps,

@@ -62,6 +62,18 @@ class MicRouter(context: Context, private val log: EventLog) {
 
     val isHeadsetLinked: Boolean get() = linkedDevice != null
 
+    /**
+     * The earphones' mic, if Nova can hear it right now without changing anything: a wired one, or a
+     * Bluetooth one whose voice link is really up. Nova's voice then plays in the ears, so the mic
+     * hears the user and not the reply.
+     */
+    fun liveHeadsetMic(route: AudioRouteState): AudioDeviceInfo? = when {
+        route.mode != AudioMode.EARPHONE -> null
+        !route.isBluetoothMic -> route.headsetMic
+        linkedDevice != null && audioManager.communicationDevice?.id == linkedDevice?.id -> route.headsetMic
+        else -> null
+    }
+
     fun describeInput(preferred: AudioDeviceInfo?): String =
         preferred?.let { "${typeName(it.type)} (${it.productName})" } ?: "built-in mic"
 

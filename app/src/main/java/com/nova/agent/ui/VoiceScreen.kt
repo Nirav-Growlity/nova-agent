@@ -47,8 +47,8 @@ import com.nova.agent.voice.speaker.VoiceCheck
 import com.nova.agent.voice.speaker.VoiceEnrollment
 import com.nova.agent.voice.speaker.VoiceProfileKind
 import com.nova.agent.voice.speaker.VoiceStyle
-import com.nova.agent.voice.whisper.WhisperModel
-import com.nova.agent.voice.whisper.WhisperModelStore
+import com.nova.agent.voice.stt.ListenModel
+import com.nova.agent.voice.stt.ListenModelStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -92,6 +92,7 @@ fun VoiceScreen(graph: AppGraph) {
     }
 
     val on = enrolled.isNotEmpty() && s.voiceCheckEnabled
+    val model by graph.listenModel.state.collectAsState()
     ScreenColumn(
         title = "Voice check",
         subtitle = when {
@@ -120,7 +121,7 @@ fun VoiceScreen(graph: AppGraph) {
                     action = "Record on phone mic",
                 ) { enroll(VoiceProfileKind.PHONE_NORMAL) }
             }
-            if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT) {
+            if (enrolled.isNotEmpty() && s.recognizerAudio == RecognizerAudio.DIRECT && model != ListenModelStore.State.Ready) {
                 Notice(
                     "In Direct recognizer mode only the wake word is checked, not the command after it. " +
                         "Shared mode checks commands and spoken answers too.",
@@ -208,6 +209,7 @@ fun VoiceScreen(graph: AppGraph) {
         }
 
         SpeakingVoiceSection(graph)
+        ListeningSection(graph)
         WhisperSection(graph)
     }
 }
@@ -246,56 +248,69 @@ private fun RecordingPanel(kind: VoiceProfileKind, progress: VoiceEnrollment.Pro
 private fun WhisperSection(graph: AppGraph) {
     val scope = rememberCoroutineScope()
     val s by graph.settings.settings.collectAsState()
-    val model by graph.whisperModels.state.collectAsState()
 
-    Panel(Modifier.enter(6)) {
+    Panel(Modifier.enter(7)) {
         PanelTitle("Whisper mode", NovaIcons.Whisper)
         Hint(
             "Whisper to Nova and it answers quietly: softly in your earphones, or as text only when it would use the phone " +
                 "speaker. Whispered requests can only do simple things unless your voice is confirmed.",
         )
         ToggleRow("Notice whispering", s.whisperDetection, { v -> scope.launch { graph.settings.update { it.copy(whisperDetection = v) } } })
-        Hairline()
+    }
+}
+
+/** How Nova understands speech: its own model, and whether the user may talk over it. */
+@Composable
+private fun ListeningSection(graph: AppGraph) {
+    val scope = rememberCoroutineScope()
+    val s by graph.settings.settings.collectAsState()
+    val model by graph.listenModel.state.collectAsState()
+
+    Panel(Modifier.enter(6)) {
+        PanelTitle("Listening", NovaIcons.Voice)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("On-device Whisper model", style = MaterialTheme.typography.titleSmall, color = Nova.text)
-                Text("${WhisperModel.TITLE} · ${mb(WhisperModel.totalBytes)}", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
+                Text("Nova's own ears", style = MaterialTheme.typography.titleSmall, color = Nova.text)
+                Text("${ListenModel.TITLE} · ${mb(ListenModel.totalBytes)}", style = MaterialTheme.typography.labelSmall, color = Nova.textFaint)
             }
             when (model) {
-                WhisperModelStore.State.Ready -> StatusPill("Ready", Nova.ok)
-                is WhisperModelStore.State.Downloading -> StatusPill("Downloading", Nova.accent, live = true)
-                is WhisperModelStore.State.Failed -> StatusPill("Failed", Nova.danger)
-                WhisperModelStore.State.Missing -> StatusPill("Not installed", Nova.textFaint)
+                ListenModelStore.State.Ready -> StatusPill("Ready", Nova.ok)
+                is ListenModelStore.State.Downloading -> StatusPill("Downloading", Nova.accent, live = true)
+                is ListenModelStore.State.Failed -> StatusPill("Failed", Nova.danger)
+                ListenModelStore.State.Missing -> StatusPill("Not installed", Nova.textFaint)
             }
         }
         Hint(
-            "Transcribes whispers (and the earbud button) on this phone. " +
-                "Without it, Nova still notices whispers but Android's recognizer has to understand them.",
+            "Understands Indian and American English, whispers too, on this phone and without internet. " +
+                "Without it, Android's recognizer has to do it.",
         )
         when (val m = model) {
-            WhisperModelStore.State.Missing ->
-                NovaButton("Download (${mb(WhisperModel.totalBytes)})", graph.whisperModels::download, tone = Tone.Tonal)
-            is WhisperModelStore.State.Downloading -> {
+            ListenModelStore.State.Missing ->
+                NovaButton("Download (${mb(ListenModel.totalBytes)})", graph.listenModel::download, tone = Tone.Tonal)
+            is ListenModelStore.State.Downloading -> {
                 LinearProgressIndicator(
                     progress = { m.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                     color = Nova.accent, trackColor = Nova.lit, strokeCap = StrokeCap.Round, gapSize = 0.dp, drawStopIndicator = {},
                 )
                 Text("${mb(m.doneBytes)} of ${mb(m.totalBytes)}", style = MaterialTheme.typography.labelSmall, color = Nova.textDim)
-                NovaButton("Cancel", graph.whisperModels::cancel, tone = Tone.Ghost)
+                NovaButton("Cancel", graph.listenModel::cancel, tone = Tone.Ghost)
             }
-            WhisperModelStore.State.Ready ->
+            ListenModelStore.State.Ready ->
                 HoldButton(
                     "Hold to delete model",
-                    { scope.launch { graph.whisperStt.release(); graph.whisperModels.delete() } },
-                    confirmTitle = "Delete Whisper model",
-                    confirmBody = "Frees ${mb(WhisperModel.totalBytes)}. Whispered commands go back to Android's recognizer until you download it again.",
+                    { scope.launch { graph.ownStt.deleteModel() } },
+                    confirmTitle = "Delete speech model",
+                    confirmBody = "Frees ${mb(ListenModel.totalBytes)}. Android's recognizer listens instead until you download it again, and you can't talk over Nova.",
                 )
-            is WhisperModelStore.State.Failed -> {
+            is ListenModelStore.State.Failed -> {
                 Text("Download failed: ${m.message}", color = Nova.danger, style = MaterialTheme.typography.bodySmall)
-                NovaButton("Try again", graph.whisperModels::download, tone = Tone.Tonal)
+                NovaButton("Try again", graph.listenModel::download, tone = Tone.Tonal)
             }
         }
         Hint("Downloaded from Hugging Face (pinned version, checked against its SHA-256), stored only on this phone.", Nova.textFaint)
+        Hairline()
+        ToggleRow("Talk over Nova", s.talkOver, { v -> scope.launch { graph.settings.update { it.copy(talkOver = v) } } },
+            subtitle = "With earphones: start talking and Nova stops and listens. A press or \"Hey Nova\" always interrupts.")
     }
 }
 

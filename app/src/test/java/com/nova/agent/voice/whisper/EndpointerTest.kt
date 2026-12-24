@@ -105,4 +105,69 @@ class EndpointerTest {
         recorder.finishNow()
         assertNotNull(recorder.done.await())
     }
+
+    // ---- with a speech detector
+
+    /** The same, with the detector's opinion. */
+    private fun Endpointer.feed(db: Double, seconds: Double, odds: Float): Status {
+        var s = status
+        repeat((seconds * 1000 / frameMs).toInt()) { s = offer(db, frameMs, odds) }
+        return s
+    }
+
+    @Test
+    fun aLoudFanIsNotSpeech() {
+        val e = Endpointer(noSpeechTimeoutMs = 3_000)
+        assertEquals(Status.WAITING, e.feed(-60.0, 0.5, 0.02f))
+        assertEquals(Status.NO_SPEECH, e.feed(-30.0, 3.0, 0.05f)) // by loudness this would have been speech
+    }
+
+    @Test
+    fun speechEndsAlthoughTheFanGoesOn() {
+        val e = Endpointer(noSpeechTimeoutMs = 6_000)
+        e.feed(-40.0, 0.5, 0.05f)
+        assertEquals(Status.SPEAKING, e.feed(-32.0, 1.5, 0.95f))
+        assertEquals(500.0, e.speechStartMs, frameMs)
+        assertEquals(Status.SPEAKING, e.feed(-40.0, 0.8, 0.05f))
+        assertEquals(Status.DONE, e.feed(-40.0, 0.2, 0.05f))
+    }
+
+    @Test
+    fun peopleFurtherAwayAreNotTheUser() {
+        val e = Endpointer(noSpeechTimeoutMs = 6_000)
+        e.feed(-60.0, 0.5, 0.05f)
+        e.feed(-30.0, 1.5, 0.95f)
+        assertEquals(Status.DONE, e.feed(-46.0, 1.0, 0.9f))
+    }
+
+    @Test
+    fun talkingFromTheFirstFrameCounts() {
+        val e = Endpointer(noSpeechTimeoutMs = 6_000)
+        assertEquals(Status.SPEAKING, e.feed(-40.0, 0.5, 0.95f))
+        assertEquals(0.0, e.speechStartMs, 0.0)
+    }
+
+    @Test
+    fun aQuieterWordDoesNotEndTheSentence() {
+        val e = Endpointer(noSpeechTimeoutMs = 6_000)
+        e.feed(-60.0, 0.5, 0.05f)
+        e.feed(-30.0, 1.0, 0.95f)
+        assertEquals(Status.SPEAKING, e.feed(-60.0, 0.7, 0.05f))
+        assertEquals(Status.SPEAKING, e.feed(-38.0, 0.3, 0.6f))
+        assertEquals(Status.SPEAKING, e.feed(-60.0, 0.7, 0.05f))
+    }
+
+    @Test
+    fun recorderAsksTheDetector() = runBlocking {
+        val recorder = ClipRecorder(Endpointer(noSpeechTimeoutMs = 1_000), odds = { 0.02f })
+        Signals.frames(Signals.voiced(1.5, -30.0)).forEach(recorder::offer)
+        assertNull(recorder.done.await())
+        val hears = ClipRecorder(Endpointer(noSpeechTimeoutMs = 1_000), odds = { f -> if (AudioFeatures.dbfs(f) > -45) 0.9f else 0.02f })
+        val frames = Signals.frames(Signals.concat(Signals.silence(0.5), Signals.voiced(1.0, -30.0), Signals.silence(1.2)))
+        frames.take(20).forEach(hears::offer)
+        assertTrue(hears.hasSpeech)
+        assertEquals(0.44, hears.soFar()!!.size / 16_000.0, 0.05) // the lead and what was said up to now
+        frames.drop(20).forEach(hears::offer)
+        assertEquals(2.2, hears.done.await()!!.audio.size / 16_000.0, 0.1)
+    }
 }

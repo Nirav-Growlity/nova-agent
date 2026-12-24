@@ -1,6 +1,7 @@
 package com.nova.agent
 
 import com.nova.agent.pipeline.Replies
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,5 +44,32 @@ class RepliesTest {
             assertTrue(it, Replies.isCancel(listOf(it)))
         }
         listOf("okay", "thanks", "", "go").forEach { assertFalse(it, Replies.isCancel(listOf(it))) }
+    }
+
+    @Test fun `an announced action goes on only after silence or a fine`() {
+        val sending = "Sending to Rahul."
+        fun of(said: String, announced: String = sending) = Replies.objection(listOf(said), announced)
+        listOf("cancel", "actually cancel that", "no", "not to Rahul", "nah", "wait", "stop it", "enough", "quiet", "don't").forEach {
+            assertEquals(it, Replies.Objection.CANCEL, of(it))
+        }
+        listOf("okay", "yes", "okay thanks", "thank you", "good", "that's fine", "sending to Rahul", "Rahul").forEach {
+            assertEquals(it, Replies.Objection.NONE, of(it))
+        }
+        listOf("actually", "to Priya", "send it to Priya instead", "Rahul Sharma", "what was that", "hey Nova", "Nova", "um", "oh", "well").forEach {
+            assertEquals(it, Replies.Objection.UNCLEAR, of(it))
+        }
+        assertEquals(Replies.Objection.UNCLEAR, of("to Priya", "Sending to Priyanka."))
+        // Nova's own words coming back are not a "don't", but a lone "no" always is one.
+        assertEquals(Replies.Objection.NONE, of("no parking road", "Navigating to No Parking Road."))
+        assertEquals(Replies.Objection.CANCEL, of("no", "Navigating to No Parking Road."))
+    }
+
+    @Test fun `only a stop word ends an interruption without a request`() {
+        listOf("stop", "Stop.", "okay thanks", "thank you", "that's enough", "bas", "never mind", "cancel it", "Nova stop talking", "ok got it").forEach {
+            assertTrue(it, Replies.isStop(listOf(it)))
+        }
+        listOf("stop the music", "no, play the other one", "thanks, now call Mom", "", "what about tomorrow", "cancel my alarm", "okay open maps", "it is you").forEach {
+            assertFalse(it, Replies.isStop(listOf(it)))
+        }
     }
 }

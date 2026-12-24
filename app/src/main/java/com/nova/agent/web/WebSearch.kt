@@ -175,21 +175,26 @@ object UrlConnectionHttp : SearchHttp {
     private const val MAX_BYTES = 1_000_000
     private val io = Dispatchers.IO.asExecutor()
 
-    override suspend fun post(url: String, body: String): String? = suspendCancellableCoroutine { cont ->
+    override suspend fun post(url: String, body: String): String? = fetch(url, MAX_BYTES) {
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Content-Type", "application/json")
+        setRequestProperty("Accept", "application/json, text/event-stream")
+        setRequestProperty("User-Agent", "Nova (personal assistant)")
+        outputStream.use { it.write(body.toByteArray()) }
+    }
+
+    /** One request, set up by [prepare] (a GET unless it says otherwise); the body of a 200 answer, or null. */
+    suspend fun fetch(url: String, maxBytes: Int, prepare: HttpURLConnection.() -> Unit): String? = suspendCancellableCoroutine { cont ->
         val connection = URL(url).openConnection() as HttpURLConnection
         cont.invokeOnCancellation { io.execute { runCatching { connection.disconnect() } } }
         io.execute {
             val answer = try {
-                connection.requestMethod = "POST"
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 7_000
                 connection.instanceFollowRedirects = false
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.setRequestProperty("Accept", "application/json, text/event-stream")
-                connection.setRequestProperty("User-Agent", "Nova (personal assistant)")
-                connection.outputStream.use { it.write(body.toByteArray()) }
-                if (connection.responseCode == 200) connection.inputStream.use { String(it.readNBytes(MAX_BYTES), Charsets.UTF_8) } else null
+                connection.prepare()
+                if (connection.responseCode == 200) connection.inputStream.use { String(it.readNBytes(maxBytes), Charsets.UTF_8) } else null
             } catch (_: IOException) {
                 null
             } catch (_: RuntimeException) {

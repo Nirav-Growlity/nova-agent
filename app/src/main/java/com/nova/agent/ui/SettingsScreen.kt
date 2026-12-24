@@ -31,6 +31,7 @@ import com.nova.agent.settings.ModeOverride
 import com.nova.agent.settings.NovaSettings
 import com.nova.agent.settings.RecognizerAudio
 import com.nova.agent.voice.wake.HeyNovaWakeWord
+import com.nova.agent.voice.stt.ListenModelStore
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -58,6 +59,7 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
     val scope = rememberCoroutineScope()
     val s by graph.settings.settings.collectAsState()
     val wake by graph.pipeline.wakeStatus.collectAsState()
+    val listenModel by graph.listenModel.state.collectAsState()
     var testResult by remember { mutableStateOf("") }
     fun update(f: (NovaSettings) -> NovaSettings) = scope.launch { graph.settings.update(f) }
 
@@ -77,11 +79,14 @@ private fun SettingsMain(graph: AppGraph, open: (SettingsPage) -> Unit) {
                 if (it == EarphoneWakeMic.HEADSET) "Headset mic" else "Phone mic"
             }, { v -> update { it.copy(earphoneWakeMic = v) } })
             Hint(if (s.earphoneWakeMic == EarphoneWakeMic.HEADSET) "Earbud taps may stop working and music drops to call quality while Nova waits" else "Earbud taps and music work as usual. Nova uses the earbud mic only while you talk to it")
-            Eyebrow("Recognizer audio")
-            Segmented(RecognizerAudio.entries, s.recognizerAudio, {
-                if (it == RecognizerAudio.DIRECT) "Direct" else "Shared"
-            }, { v -> update { it.copy(recognizerAudio = v) } })
-            Hint(if (s.recognizerAudio == RecognizerAudio.DIRECT) "Hands the mic to Android's recognizer" else "Experimental. No clipped first words, and voice check covers commands too")
+            // Only Android's recognizer needs this; Nova's own ears always use Nova's mic.
+            if (listenModel != ListenModelStore.State.Ready) {
+                Eyebrow("Recognizer audio")
+                Segmented(RecognizerAudio.entries, s.recognizerAudio, {
+                    if (it == RecognizerAudio.DIRECT) "Direct" else "Shared"
+                }, { v -> update { it.copy(recognizerAudio = v) } })
+                Hint(if (s.recognizerAudio == RecognizerAudio.DIRECT) "Hands the mic to Android's recognizer" else "Experimental. No clipped first words, and voice check covers commands too")
+            }
         }
 
         Panel(Modifier.enter(3)) {

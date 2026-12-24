@@ -71,6 +71,8 @@ class AndroidSpeechToText(
             val engineName = if (onDevice) "on-device" else "online"
             val handler = Handler(Looper.getMainLooper())
             var finished = false
+            var spoke = false
+            fun wordless() = if (spoke) SttResult.NoWords else SttResult.NoSpeech
 
             fun finish(attempt: Attempt) {
                 if (finished) return
@@ -91,7 +93,7 @@ class AndroidSpeechToText(
             }
             val overall = Runnable {
                 quietly { recognizer.cancel() }
-                finish(Attempt.Done(SttResult.Failed("recognizer timed out")))
+                finish(Attempt.Done(SttResult.Failed("recognizer timed out", spoke)))
             }
 
             recognizer.setRecognitionListener(object : RecognitionListener {
@@ -100,6 +102,7 @@ class AndroidSpeechToText(
                     handler.postDelayed(noSpeech, request.noSpeechTimeoutMs)
                 }
                 override fun onBeginningOfSpeech() {
+                    spoke = true
                     handler.removeCallbacks(noSpeech)
                     // Hard cap so a noisy room can't keep us listening forever.
                     handler.postDelayed({ quietly { recognizer.stopListening() } }, MAX_UTTERANCE_MS)
@@ -120,15 +123,15 @@ class AndroidSpeechToText(
                     val hyps = texts.mapIndexedNotNull { i, t ->
                         t.takeIf { it.isNotBlank() }?.let { Hypothesis(it.trim(), scores?.getOrNull(i)?.takeIf { s -> s >= 0 }) }
                     }
-                    finish(Attempt.Done(if (hyps.isEmpty()) SttResult.NoSpeech else SttResult.Heard(hyps, engineName)))
+                    finish(Attempt.Done(if (hyps.isEmpty()) wordless() else SttResult.Heard(hyps, engineName)))
                 }
 
                 override fun onError(error: Int) {
                     val attempt = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Attempt.Done(SttResult.NoSpeech)
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Attempt.Done(wordless())
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
                             if (onDevice) Attempt.LanguageProblem else Attempt.Done(SttResult.Failed(errorName(error)))
-                        else -> Attempt.Done(SttResult.Failed(errorName(error)))
+                        else -> Attempt.Done(SttResult.Failed(errorName(error), spoke))
                     }
                     finish(attempt)
                 }

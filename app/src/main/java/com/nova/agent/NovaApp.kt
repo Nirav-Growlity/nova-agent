@@ -12,6 +12,7 @@ class NovaApp : Application() {
         super.onCreate()
         graph = AppGraph(this)
         graph.notifications.ensureChannels()
+        graph.listenModel.replaceOldModel()
     }
 }
 

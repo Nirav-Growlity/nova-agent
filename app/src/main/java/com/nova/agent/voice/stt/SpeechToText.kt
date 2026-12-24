@@ -21,7 +21,10 @@ data class SttRequest(
 sealed class SttResult {
     data class Heard(val hypotheses: List<Hypothesis>, val engine: String) : SttResult()
     data object NoSpeech : SttResult()
-    data class Failed(val message: String) : SttResult()
+    /** Someone did speak, but no words came out of it. */
+    data object NoWords : SttResult()
+    /** [spoke]: someone had begun to speak by then. */
+    data class Failed(val message: String, val spoke: Boolean = false) : SttResult()
 }
 
 /** Speech-to-text seam: Android SpeechRecognizer (M1) and on-device Whisper for whispers (M3). */

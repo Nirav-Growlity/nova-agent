@@ -65,7 +65,7 @@ class VoiceService : LifecycleService() {
         if (once) {
             pendingOnce++
             lifecycleScope.launch {
-                graph.pipeline.mediaButton()?.join()
+                graph.pipeline.mediaButton().join()
                 pendingOnce--
                 finishOnce()
             }

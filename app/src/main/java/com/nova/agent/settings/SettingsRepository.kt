@@ -53,6 +53,8 @@ data class NovaSettings(
     val speakingVoice: SpeakingVoice = SpeakingVoice.F1,
     /** Claude may search the web for current facts. Each search costs a little on the user's key. */
     val liveAnswers: Boolean = true,
+    /** With earphones: talking while Nova speaks stops it and it listens (NovaPipeline.onTalkOver). */
+    val talkOver: Boolean = true,
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -83,6 +85,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
             prefs[WHISPER_DETECTION] = next.whisperDetection
             prefs[SPEAKING_VOICE] = next.speakingVoice.name
             prefs[LIVE_ANSWERS] = next.liveAnswers
+            prefs[TALK_OVER] = next.talkOver
         }
     }
 
@@ -102,6 +105,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         whisperDetection = p[WHISPER_DETECTION] ?: true,
         speakingVoice = enumOr(p[SPEAKING_VOICE], SpeakingVoice.F1),
         liveAnswers = p[LIVE_ANSWERS] ?: true,
+        talkOver = p[TALK_OVER] ?: true,
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -125,5 +129,6 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         val WHISPER_DETECTION = booleanPreferencesKey("whisper_detection")
         val SPEAKING_VOICE = stringPreferencesKey("speaking_voice")
         val LIVE_ANSWERS = booleanPreferencesKey("live_answers")
+        val TALK_OVER = booleanPreferencesKey("talk_over")
     }
 }

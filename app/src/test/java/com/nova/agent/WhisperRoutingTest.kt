@@ -2,7 +2,6 @@ package com.nova.agent
 
 import com.nova.agent.audio.AudioMode
 import com.nova.agent.core.InputChannel
-import com.nova.agent.pipeline.ListenRoute
 import com.nova.agent.pipeline.SpeakerTrust
 import com.nova.agent.pipeline.WhisperRouting
 import com.nova.agent.policy.ActionPolicy
@@ -20,43 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WhisperRoutingTest {
-
-    private fun route(channel: InputChannel, whispered: Boolean = false, state: Boolean = false, ready: Boolean = true, on: Boolean = true) =
-        WhisperRouting.route(channel, whispered, state, ready, on)
-
-    // ---- which listen path
-
-    @Test
-    fun mediaButtonAlwaysRecordsFirst() {
-        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_MEDIA_BUTTON))
-    }
-
-    @Test
-    fun wakeWordFollowsItsOwnPhrase() {
-        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_WAKE_WORD, whispered = true))
-        // A normal-voice "Hey Nova" during whisper state means the user is talking normally again.
-        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_WAKE_WORD, state = true))
-    }
-
-    @Test
-    fun followUpsAndPushToTalkFollowWhisperState() {
-        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_FOLLOW_UP, whispered = true))
-        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_PUSH_TO_TALK, state = true))
-        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_PUSH_TO_TALK))
-    }
-
-    @Test
-    fun assistantGestureIsNotASilentTrigger() {
-        // Unlike the earbud button it doesn't always record first; it follows whisper state like push-to-talk.
-        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_ASSISTANT))
-        assertEquals(ListenRoute.RECORD_FIRST, route(InputChannel.VOICE_ASSISTANT, state = true))
-    }
-
-    @Test
-    fun needsTheModelAndDetection() {
-        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_MEDIA_BUTTON, ready = false))
-        assertEquals(ListenRoute.RECOGNIZER, route(InputChannel.VOICE_FOLLOW_UP, whispered = true, on = false))
-    }
 
     // ---- quiet replies
 

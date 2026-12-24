@@ -20,6 +20,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,7 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * The downloaded speaking voice (sherpa-onnx, Supertonic 3).
  *
- * Native memory follows the same rules as WhisperSpeechToText: the model loads on first use,
+ * Native memory follows the same rules as OnDeviceSpeechToText: the model loads on first use,
  * and loading, synthesizing, freeing and deleting all hold one mutex, so it is never freed (or its
  * files removed) under running native code. Synthesis can't be interrupted, so it runs in the app
  * scope: a cancelled reply goes silent at once while the piece being made finishes unheard. The
@@ -50,6 +52,14 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
     private var idle: Job? = null
     /** Drops to [FAST_STEPS] for good (until Nova restarts) once this phone proves slow. */
     private var steps = BEST_STEPS
+    /** One slow piece can be anything else keeping the phone busy, like understanding speech. */
+    private var slowPieces = 0
+
+    /** Silent but not stopped ([hold]). */
+    private val held = MutableStateFlow(false)
+
+    /** Pauses what is being said, or goes on with it. */
+    fun hold(on: Boolean) { held.value = on }
 
     /** Loads the model ahead of time (while Claude is still thinking). */
     fun warmUp() {
@@ -100,7 +110,7 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
                 }
                 if (audio == null) { player?.finish(); throw Interrupted(i, "is stuck") }
                 val out = player ?: try {
-                    Player(audio.sampleRate, volume, attributes).also { player = it }
+                    Player(audio.sampleRate, volume, attributes, held).also { player = it }
                 } catch (e: RuntimeException) {
                     throw Interrupted(i, "no audio output: ${e.message}", voiceFailed = false)
                 }
@@ -132,7 +142,10 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
                 val rtf = tookMs / lengthMs.coerceAtLeast(1).toFloat()
                 log.add(NovaEvent.Stage("tts synth (%.1f s of speech, RTF %.2f, %d steps)".format(lengthMs / 1000f, rtf, steps), tookMs))
                 // Short pieces are always relatively slow; they say nothing about the phone.
-                if (rtf > SLOW_RTF && lengthMs >= 2_000) steps = FAST_STEPS
+                if (lengthMs >= 2_000) {
+                    slowPieces = if (rtf > SLOW_RTF) slowPieces + 1 else 0
+                    if (slowPieces >= 2) steps = FAST_STEPS
+                }
                 Audio(Samples.trimSilence(audio.samples, audio.sampleRate), audio.sampleRate)
             }
         }
@@ -199,7 +212,7 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
     }
 
     /** One reply's audio output. Writes never block, so cancelling is noticed within [TICK_MS]. */
-    private class Player(private val sampleRate: Int, volume: Float, attributes: AudioAttributes) {
+    private class Player(private val sampleRate: Int, volume: Float, attributes: AudioAttributes, private val held: MutableStateFlow<Boolean>) {
         private val track: AudioTrack
         private var written = 0L
 
@@ -231,6 +244,7 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
             var stuckMs = 0L
             while (at < pcm.size) {
                 ensureActive()
+                if (waitWhileHeld()) stuckMs = 0
                 val n = track.write(pcm, at, pcm.size - at, AudioTrack.WRITE_NON_BLOCKING)
                 if (n < 0) return@withContext false
                 at += n
@@ -244,10 +258,25 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
         }
 
         /** Waits until everything queued has been played. False = it never was. */
-        suspend fun finish(): Boolean = withTimeoutOrNull(unheardMs() + STALL_MS) {
-            while (played() < written) delay(TICK_MS)
-            true
-        } ?: false
+        suspend fun finish(): Boolean {
+            var left = unheardMs() + STALL_MS
+            while (played() < written) {
+                if (waitWhileHeld()) left = unheardMs() + STALL_MS
+                if (left <= 0) return false
+                delay(TICK_MS)
+                left -= TICK_MS
+            }
+            return true
+        }
+
+        /** Silent for as long as someone may be talking over Nova. True if it was held. */
+        private suspend fun waitWhileHeld(): Boolean {
+            if (!held.value) return false
+            track.pause() // keeps what is queued
+            withTimeoutOrNull(HOLD_MS) { held.first { !it } } ?: run { held.value = false }
+            track.play()
+            return true
+        }
 
         fun unheardMs(): Long = (written - played()) * 1000 / sampleRate
 
@@ -278,5 +307,7 @@ class NovaVoice(private val models: NovaVoiceStore, private val scope: Coroutine
         private const val GAP_MS = 160
         private const val TICK_MS = 10L
         private const val STALL_MS = 2_000L
+        /** Nobody needs longer to decide whether the user is talking; then speech goes on by itself. */
+        private const val HOLD_MS = 6_000L
     }
 }
